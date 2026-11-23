@@ -8,9 +8,9 @@ A lightweight Edge extension for ICM on-call work and handoffs.
 - **Tag** — Organize incidents with custom tags and filter your report.
 - **Export** — Copy a formatted handoff to OneNote, or export as HTML or CSV.
 - **Search in SignalR Monitor** — Select a resource name or ID, then right-click **Search in SignalR Monitor**.
-- **Codex skill** — Let Codex read reports and update local incident notes from any workspace.
+- **Codex skill** — In Codex, ask: `Use $meoncall to append "Investigating a connection timeout" to the notes for ICM 123456789 in my active report.`
 
-Reports and notes are saved locally in your Edge profile.
+Click **Save** to keep note edits. Saved reports and notes stay in your Edge profile across browser restarts. With the optional local service installed, saved changes are also backed up automatically.
 
 ## Install
 
