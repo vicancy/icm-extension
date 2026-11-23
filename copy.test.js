@@ -23,7 +23,11 @@ test('headerless exports contain only data rows with the same columns, dates, no
   assert.equal(output.plain.split('\n').length, 1); assert.equal(output.plain.split('\t').length, 11);
   assert.ok(output.plain.startsWith('2026-11-17\t')); assert.ok(output.csv.startsWith('\uFEFF"2026-11-17",'));
   for (const value of [output.html, output.plain, output.csv]) assert.doesNotMatch(value, /Daily handoff|Reported by customer|2026-11-22/);
-  assert.match(M.exportReport(source).html, /<h2>Daily handoff<\/h2>/);
+  const withHeaders = M.exportReport(source);
+  assert.doesNotMatch(withHeaders.html, /<h2>|Daily handoff/);
+  assert.doesNotMatch(withHeaders.plain, /Daily handoff/);
+  assert.match(withHeaders.html, /Reported by customer/);
+  assert.match(withHeaders.html, /2026-11-16 – 2026-11-22/);
 });
 
 test('copy-after excludes the anchor and older grouped incidents using tracking order, not numeric IDs', t => {
@@ -131,7 +135,7 @@ test('dashboard Copy applies the header option and exclusive range, independentl
     const copied = copies.at(-1); const exported = new page.window.DOMParser().parseFromString(copied['text/html'], 'text/html');
     assert.equal(exported.querySelectorAll('tbody tr').length, 2);
     assert.equal(exported.querySelectorAll('th').length, includeHeaders ? 11 : 0);
-    assert.equal(exported.querySelectorAll('h2').length, includeHeaders ? 1 : 0);
+    assert.equal(exported.querySelectorAll('h2').length, 0);
     assert.doesNotMatch(copied['text/plain'], /31000000000123|Incident 999/);
     assert.match(copied['text/plain'], /Incident 123/); assert.match(copied['text/plain'], /Incident 122/);
     assert.match(d.getElementById('copy-range-status').textContent, /Next: #122/);

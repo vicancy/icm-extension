@@ -5,7 +5,7 @@ A lightweight Edge extension for ICM on-call work and handoffs.
 ## Features
 
 - **Track ICMs** — Collect incidents into reports, keep investigation notes, link related cases and ignore noise.
-- **Tag** — Organize incidents with custom tags and filter your report.
+- **Tag** — Organize incidents with preset and custom tags and filter your report.
 - **Export** — Copy a formatted handoff to OneNote, or export as HTML or CSV.
 - **Search in SignalR Monitor** — Select a resource name or ID, then right-click **Search in SignalR Monitor**.
 - **Codex skill** — In Codex, ask: `Use $meoncall to append "Investigating a connection timeout" to the notes for ICM 123456789 in my active report.`

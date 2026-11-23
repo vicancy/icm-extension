@@ -14,7 +14,7 @@ const typeTag = (page, label) => {
 };
 const enterTag = (page, label) => typeTag(page, label).dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
-test('tags validate, preserve notes, round-trip in backups and export only in Notes', async t => {
+test('custom tags validate, preserve notes, round-trip in backups and export only in Notes', async t => {
   const runtime = createRuntime(); const reportId = (await runtime.request('get')).activeReportId;
   const saved = await runtime.agentRequest({ method: 'save_incident', params: { reportId, incidentId: '123', fields: {
     tags: 'Needs PR, Fixing, following, Customer  Update, customer update, <img src=x onerror=alert(1)>, Rollout 🚀, NEEDS PR', notes: 'Manual analysis\nEvidence preserved.', status: 'Resolved',
@@ -55,7 +55,7 @@ test('the combined editor adds only on save and keeps tag drafts after storage f
   d.querySelector('[aria-label="Close editor"]').click();
   assert.equal(M.currentReport(await runtime.request('get')).entries['123'], undefined);
   d.querySelector('[data-action="notes"]').click();
-  assert.equal(d.querySelectorAll('.ico-editor .ico-tag-option').length, 0);
+  assert.deepEqual([...d.querySelectorAll('.ico-editor .ico-tag-option')].map(chip => chip.textContent), ['Transient', 'By design', 'Known issue']);
   d.querySelector('.ico-tag-custom').click();
   enterTag(page, 'Customer Update');
   enterTag(page, 'Fixing'); enterTag(page, 'Monitoring'); // All labels are independent custom tags.
@@ -107,7 +107,7 @@ test('custom tags reuse catalog names and deduplicate case', async t => {
   const page = loadPage(runtime); t.after(page.close); const d = page.document;
   await waitFor(() => d.querySelector('[data-action="notes"]'));
   d.querySelector('[data-action="notes"]').click(); d.querySelector('.ico-tag-custom').click();
-  assert.equal(d.querySelectorAll('.ico-editor .ico-tag-option').length, 1);
+  assert.equal(d.querySelectorAll('.ico-editor .ico-tag-option').length, 4);
   assert.equal(customTag(page, 'Customer Update').getAttribute('aria-pressed'), 'false');
   assert.ok([...d.querySelectorAll('datalist option')].some(option => option.value === 'Customer Update'));
   enterTag(page, ' customer   update ');

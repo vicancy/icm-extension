@@ -2,7 +2,12 @@
   const STORAGE_KEY = 'icm-oncall-workspace-v1';
   const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
   const METADATA_FIELDS = ['title', 'severity', 'status', 'day'];
-  // Keep existing labels' colors without offering any built-in tags.
+  const PRESET_TAGS = [
+    { id: 'transient', label: 'Transient', color: 'teal' },
+    { id: 'bydesign', label: 'By design', color: 'slate' },
+    { id: 'knownissue', label: 'Known issue', color: 'purple' },
+  ].map(tag => ({ ...tag, description: `${tag.label}: used as Root cause in exports when it is blank.` }));
+  // Keep existing custom labels' colors.
   const LEGACY_TAG_COLORS = { fixing: 'blue', monitoring: 'green', 'needs pr': 'purple', 'needs help': 'orange', 'needs rca': 'rose', following: 'teal' };
   const LIST_PREFERENCES = ['showTracked', 'showIgnored', 'hideMitigated'];
   const validWorkspaceId = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
@@ -23,10 +28,24 @@
     ['occurrences', '# of occurrence'], ['rootCause', 'Root cause'],
     ['links', 'Bug and/or ICM to external team'], ['errorMessage', 'Error msg'], ['notes', 'Notes']
   ];
+  // Explicit cell widths survive rich-text paste more reliably than percentages
+  // or a colgroup alone. Keep narrative columns readable on OneNote's canvas.
+  const EXPORT_COLUMN_WIDTHS = {
+    day: 76, category: 96, reportedByCustomer: 72, severity: 56, status: 68,
+    customersImpacted: 88, occurrences: 80, rootCause: 280, links: 300,
+    errorMessage: 240, notes: 360,
+  };
+  const EXPORT_NOWRAP_COLUMNS = new Set(['day', 'category', 'severity', 'status']);
+  const EXPORT_COMPACT_COLUMNS = new Set(['day', 'category', 'reportedByCustomer', 'severity', 'status']);
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const text = value => typeof value === 'string' ? value.trim() : '';
   const knownText = value => /^(unknown|not\s+established)$/i.test(text(value)) ? '' : typeof value === 'string' ? value : '';
-  const tagKey = label => text(label).replace(/ +/g, ' ').toLowerCase();
+  const tagKey = label => {
+    const key = text(label).replace(/ +/g, ' ').toLowerCase();
+    const compact = key.replace(/ /g, '');
+    return PRESET_TAGS.some(tag => tag.id === compact) ? compact : key;
+  };
+  const tagPreset = label => PRESET_TAGS.find(tag => tag.id === tagKey(label));
   function tagList(value) {
     const labels = new Map();
     for (const raw of text(value).split(',').map(text).filter(Boolean)) {
@@ -43,6 +62,8 @@
     return label;
   }
   function tagDefinition(label) {
+    const preset = tagPreset(label);
+    if (preset) return preset;
     const key = tagKey(label);
     let hash = 0;
     for (const char of key) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
@@ -233,11 +254,14 @@
     if (values.length <= 1) return values[0] || '';
     return nonempty.map(entry => `${entry.id}: ${entry[key]}`).join('\n\n');
   }
+  const exportReasonTags = entry => text(knownText(entry.rootCause)) ? [] : tagList(entry.tags).filter(tagPreset);
   function exportNotes(entry) {
     const abstract = knownText(entry.abstract).trim();
     const notes = knownText(entry.notes), resolution = knownText(entry.resolution), relatedLinks = knownText(entry.relatedLinks);
+    const movedTags = new Set(exportReasonTags(entry).map(tagKey));
+    const tags = movedTags.size ? tagList(entry.tags).filter(label => !movedTags.has(tagKey(label))).join(', ') : text(entry.tags);
     return [
-      text(entry.tags) ? `Tags: ${text(entry.tags)}` : '',
+      tags ? `Tags: ${tags}` : '',
       abstract || [
         resolution && resolution !== notes ? `Resolution: ${resolution}` : '',
         notes,
@@ -259,30 +283,31 @@
     };
     const exportGroups = groups(report, chronologicalEntries).map(group => ({ ...group, entries: group.entries.map(entry => ({
       ...entry, ...Object.fromEntries(FIELDS.map(([key]) => [key, key === 'day' ? createdDay(entry.day) : key === 'tags' ? text(entry.tags) : knownText(entry[key])])),
+      rootCause: text(knownText(entry.rootCause)) ? entry.rootCause : exportReasonTags(entry).map(label => tagPreset(label).label).join(', '),
+      notes: exportNotes(entry),
       relatedIncidents: visibleRelated(entry.id),
     })) }));
-    const exportText = (entries, key) => key === 'notes'
-      ? combined(entries.map(entry => ({ ...entry, notes: exportNotes(entry) })), 'notes')
-      : combined(entries, key);
     const rows = exportGroups.map(group => COLUMNS.map(([key]) => {
-      if (key !== 'links') return exportText(group.entries, key);
+      if (key !== 'links') return combined(group.entries, key);
       return group.entries.map(entry => [
         `${entry.title || `Incident ${entry.id}`}\n${incidentUrl(entry.id)}`,
         ...entry.relatedIncidents.map(item => item ? `[${item.id}](${incidentUrl(item.id)})` : '...'),
       ].join('\n')).join('\n\n');
     }));
-    const cellStyle = 'border:1px solid #b8c2cc;padding:8px;vertical-align:top;white-space:normal;';
+    const tableWidth = COLUMNS.reduce((total, [key]) => total + EXPORT_COLUMN_WIDTHS[key], 0);
+    const cellStyle = key => `width:${EXPORT_COLUMN_WIDTHS[key]}px;min-width:${EXPORT_COLUMN_WIDTHS[key]}px;box-sizing:border-box;border:1px solid #b8c2cc;padding:${EXPORT_COMPACT_COLUMNS.has(key) ? '8px 4px' : '8px'};vertical-align:top;${EXPORT_NOWRAP_COLUMNS.has(key) ? 'white-space:nowrap;overflow-wrap:normal;word-wrap:normal;' : 'white-space:normal;overflow-wrap:anywhere;word-wrap:break-word;'}`;
     const tableRows = exportGroups.map(group => `<tr>${COLUMNS.map(([key]) => {
       const value = key === 'links'
         ? group.entries.map(entry => `<div><a href="${incidentUrl(entry.id)}">${escapeHtml(entry.title || `Incident ${entry.id}`)}</a>${entry.relatedIncidents.map(item => item ? `<br><a href="${incidentUrl(item.id)}">${escapeHtml(item.id)}</a>` : '<br>...').join('')}</div>`).join('')
-        : key === 'notes' ? linksHtml(exportText(group.entries, key)) : linesHtml(exportText(group.entries, key));
-      return `<td style="${cellStyle}">${value}</td>`;
+        : key === 'notes' ? linksHtml(combined(group.entries, key)) : linesHtml(combined(group.entries, key));
+      return `<td width="${EXPORT_COLUMN_WIDTHS[key]}"${EXPORT_NOWRAP_COLUMNS.has(key) ? ' nowrap' : ''} style="${cellStyle(key)}">${value}</td>`;
     }).join('')}</tr>`).join('');
     const dates = [report.startDate, report.endDate].filter(Boolean).join(' – ');
-    const heading = includeHeaders ? `<h2>${escapeHtml(report.name)}</h2>${dates ? `<p>${escapeHtml(dates)}</p>` : ''}` : '';
-    const tableHead = includeHeaders ? `<thead><tr>${COLUMNS.map(([, title]) => `<th style="${cellStyle}background:#edf1f5;text-align:left;">${escapeHtml(title)}</th>`).join('')}</tr></thead>` : '';
-    const html = `<div style="font:12px Segoe UI,Arial,sans-serif;color:#172b4d">${heading}<table style="border-collapse:collapse;width:100%">${tableHead}<tbody>${tableRows}</tbody></table></div>`;
-    const plain = [...(includeHeaders ? [report.name, dates, COLUMNS.map(([, title]) => title).join('\t')] : []), ...rows.map(row => row.map(value => value.replace(/\s*\n\s*/g, ' / ')).join('\t'))].filter(Boolean).join('\n');
+    const heading = includeHeaders && dates ? `<p>${escapeHtml(dates)}</p>` : '';
+    const tableHead = includeHeaders ? `<thead><tr>${COLUMNS.map(([key, title]) => `<th width="${EXPORT_COLUMN_WIDTHS[key]}"${EXPORT_NOWRAP_COLUMNS.has(key) ? ' nowrap' : ''} style="${cellStyle(key)}background:#edf1f5;text-align:left;">${escapeHtml(title)}</th>`).join('')}</tr></thead>` : '';
+    const columnWidths = `<colgroup>${COLUMNS.map(([key]) => `<col width="${EXPORT_COLUMN_WIDTHS[key]}" style="width:${EXPORT_COLUMN_WIDTHS[key]}px">`).join('')}</colgroup>`;
+    const html = `<div style="font:12px Segoe UI,Arial,sans-serif;color:#172b4d">${heading}<table width="${tableWidth}" style="border-collapse:collapse;table-layout:auto;width:${tableWidth}px;min-width:${tableWidth}px">${columnWidths}${tableHead}<tbody>${tableRows}</tbody></table></div>`;
+    const plain = [...(includeHeaders ? [dates, COLUMNS.map(([, title]) => title).join('\t')] : []), ...rows.map(row => row.map(value => value.replace(/\s*\n\s*/g, ' / ')).join('\t'))].filter(Boolean).join('\n');
     const csvCell = value => `"${String(value).replace(/^(?=\s*[=+@-])/, "'").replace(/"/g, '""')}"`;
     const csv = '\uFEFF' + [...(includeHeaders ? [COLUMNS.map(([, title]) => title)] : []), ...rows].map(row => row.map(csvCell).join(',')).join('\r\n');
     return { html, plain, csv, count: rows.length, incidentCount: entries.length, newestIncidentId: entries[0]?.id || '' };
@@ -335,7 +360,7 @@
     const tagCatalog = savedTags({ reports, tagCatalog: (input.tagCatalog || []).map(tagLabel) });
     return { version: 1, ...metadata, activeReportId: seen.has(input.activeReportId) ? input.activeReportId : reports[0]?.id, reports, ignoredIncidents, tagCatalog };
   }
-  const api = { STORAGE_KEY, MAX_BACKUP_BYTES, METADATA_FIELDS, tagKey, tagList, tagLabel, tagDefinition, tagOptions, savedTags, tagState, replaceTag, normalizeTags, validWorkspaceId, FIELDS, COLUMNS, knownText, createdDay, incidentId, incidentUrl, parseIncidentIds, emptyEntry, patchEntry, reportFields, currentReport, reportForDisplay, triageBase, listPreferences, isIgnored, ignoredEntries, trackedEntries, relatedEntries, mitigationEntries, mitigationGroupIsCurrent, relatedIndex, linkedSummary, groups, exportEntries, exportNotes, exportReport, validateBackup, escapeHtml };
+  const api = { STORAGE_KEY, MAX_BACKUP_BYTES, METADATA_FIELDS, PRESET_TAGS, tagKey, tagPreset, tagList, tagLabel, tagDefinition, tagOptions, savedTags, tagState, replaceTag, normalizeTags, validWorkspaceId, FIELDS, COLUMNS, knownText, createdDay, incidentId, incidentUrl, parseIncidentIds, emptyEntry, patchEntry, reportFields, currentReport, reportForDisplay, triageBase, listPreferences, isIgnored, ignoredEntries, trackedEntries, relatedEntries, mitigationEntries, mitigationGroupIsCurrent, relatedIndex, linkedSummary, groups, exportEntries, exportNotes, exportReport, validateBackup, escapeHtml };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.IcmOncall = api;
 })(globalThis);

@@ -40,6 +40,8 @@ Links use `summaryIncidentId` and `tracked: false`. A target must be tracked, no
 
 Tag rename/delete applies across all reports in one write. `tagUndo` records affected labels and assignments so Undo can preserve unrelated edits and reject newer changes to those tags. Catalog names survive removal of their last assignment. Backups and imports preserve and merge the catalog; open editor drafts remain local to the page.
 
+Transient, By design and Known issue are fixed presets, always offered in the editor. Matching ignores case and spaces (including legacy ByDesign / KnownIssue labels), without migrating saved annotations. Presets can be removed from individual incidents, but cannot be renamed or deleted from Manage tags.
+
 Dashboard mitigation jobs live in `chrome.storage.session`, outside the notes database and agent API. IDs are frozen at launch. Claims are single-use, expire after a minute if unclaimed, and are bound to the assigned top-frame document. Report or relationship changes stop further actions. Confirmed results update the original report without retrying official submissions after a local save failure.
 
 ## ICM integration
@@ -65,6 +67,10 @@ Bug links the main title and its related incident numbers. More than four relate
 
 A nonempty `abstract` replaces the full Resolution/Notes/evidence portion of exported Notes while retaining tags. Preserve the full original annotations. The editor's 200-character target counts tags and spacing using the same export formatter; it is guidance, not automatic truncation. Blank Abstract falls back to the full Notes export.
 
+For each incident with a blank Root cause, export its selected reason presets (Transient, By design, Known issue) in Root cause and omit those tags from exported Notes, including Abstract exports. Keep other tags in Notes. An existing Root cause takes precedence and leaves all tags in Notes. Multiple reason presets are comma-separated; apply the fallback before combining summary groups. Do not write derived values back to saved fields.
+
+OneNote/HTML exports carry default column widths on the table, columns and individual cells, including headerless copies: Root cause 280 px, Bug 300 px, Error msg 240 px and Notes 360 px. The first five columns use 4 px horizontal padding: Day 76 px (a 10-character date), RP/Runtime 96 px, Reported by customer 72 px, Severity 56 px and Status 68 px. Day, RP/Runtime, Severity and Status use no-wrap styles and HTML attributes on headers and cells. Other short fields use 80–88 px; narrative text wraps without clipping. A new pasted table uses these width hints; rows pasted into an existing OneNote table may inherit that table's widths. HTML and plain-text exports omit the report-name heading; copies with headers retain the optional date range. CSV/plain text carry no layout.
+
 Exports ignore dashboard filters. Apply the **After ICM** tracking cursor first, then sort by creation Day with unknown dates last. Preserve tracking order on date ties and use the newest tracked incident for the next-copy cursor. Summary groups match names case-insensitively, use their earliest known Day, deduplicate equal values and label differing values by incident ID; they do not sum counts or create links.
 
 ## Verification
@@ -75,7 +81,7 @@ Run the relevant `*.test.js` files while changing code, then `npm test` before c
 | --- | --- |
 | Linking and selection | `related`, `bulk`, `selection`, `triage` |
 | ICM metadata and UI | `content`, `titles`, `dashboard` |
-| Tags and Undo | `tags`, `tag-management` |
+| Tags and Undo | `tags`, `reason-tags`, `tag-management` |
 | Persistence and exports | `model`, `copy`, `abstract`, `agent-api`, `bridge`, `backup` |
 | Official action adapters | `mitigate`, `native-mitigation`, `dashboard-mitigation` |
 | Monitor | `monitor` |

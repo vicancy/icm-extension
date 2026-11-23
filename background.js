@@ -58,13 +58,14 @@ function applySave(db, message) {
 }
 
 function applyTagChange(db, message) {
+  if (M.tagPreset(message.label)) throw new Error('Preset tags cannot be renamed or deleted. Remove them from individual incidents in Edit notes.');
   const source = M.tagState(db, M.tagLabel(message.label));
   if (!source.label || JSON.stringify(source) !== JSON.stringify(message.base)) {
     throw new Error('This tag changed in another window. Close Manage tags and reopen it to review its latest use.');
   }
   const target = message.type === 'oncall:delete-tag' ? '' : M.tagLabel(message.name);
   if (target === source.label) throw new Error('Enter a different tag name.');
-  if (target && M.tagKey(target) !== M.tagKey(source.label) && M.tagState(db, target).label) {
+  if (target && M.tagKey(target) !== M.tagKey(source.label) && (M.tagPreset(target) || M.tagState(db, target).label)) {
     throw new Error('A tag with that name already exists. Choose a different name.');
   }
   const now = Date.now();

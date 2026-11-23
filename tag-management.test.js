@@ -84,7 +84,7 @@ test('delete removes used and unused catalog labels durably; undo is scoped and 
 test('rename validates collisions and names, supports casing changes, and failed storage or undo never partially saves', async () => {
   const runtime = createRuntime(), reportId = (await runtime.request('get')).activeReportId;
   await runtime.request('save', { reportId, incidentId: '123', patch: { tags: 'Typo, Other' } });
-  for (const name of ['', 'OTHER', 'One, Two', 'Line\nbreak', 'a'.repeat(41), 'Typo']) {
+  for (const name of ['', 'OTHER', 'Transient', 'BYDESIGN', 'Known Issue', 'One, Two', 'Line\nbreak', 'a'.repeat(41), 'Typo']) {
     await assert.rejects(change(runtime, 'rename-tag', 'Typo', { name }));
   }
   await assert.rejects(runtime.request('delete-tag', { label: 'Typo' }), /changed/);

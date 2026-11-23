@@ -138,6 +138,10 @@
         const row = node('div', 'ico-tag-manage-row'); row.dataset.tagKey = M.tagKey(label);
         const info = node('div', 'ico-tag-info');
         info.append(tagChip(M.tagDefinition(label)), node('span', 'ico-muted', incidents ? `${incidents} incident${incidents === 1 ? '' : 's'} · ${reports} report${reports === 1 ? '' : 's'}` : 'Not used'));
+        if (M.tagPreset(label)) {
+          row.append(info, node('span', 'ico-muted', 'Preset · Remove from individual incidents in Edit notes.'));
+          list.append(row); continue;
+        }
         const actions = node('div', 'ico-tag-actions');
         const rename = button('Rename'), remove = button('Delete', 'ico-tag-delete');
         rename.setAttribute('aria-label', `Rename ${label}`); remove.setAttribute('aria-label', `Delete ${label}`);
@@ -216,7 +220,8 @@
     const customInput = node('input', 'ico-input'); customInput.type = 'text'; customInput.name = 'customTag'; customInput.maxLength = 40;
     customInput.placeholder = 'New or existing tag'; customInput.setAttribute('aria-label', 'Custom tag name');
     const suggestions = node('datalist'); suggestions.id = `ico-tag-suggestions-${entry.id}`; customInput.setAttribute('list', suggestions.id);
-    let savedTags = M.tagOptions([...tagCatalog, base.tags || '']);
+    const editorTags = values => [...M.PRESET_TAGS, ...M.tagOptions(values).filter(tag => !M.tagPreset(tag.label))];
+    let savedTags = editorTags([...tagCatalog, base.tags || '']);
     suggestions.append(...savedTags.map(tag => { const option = node('option'); option.value = tag.label; return option; }));
     const addTag = button('Add tag', 'ico-tag-add');
     const tagError = node('p', 'ico-tag-error ico-error'); tagError.setAttribute('role', 'status');
@@ -259,7 +264,7 @@
             draftUndo = null;
           }
           selectedTags = new Map(M.tagList(selected).map(label => [M.tagKey(label), label]));
-          savedTags = M.tagOptions([...M.savedTags(db), ...selectedTags.values()]);
+          savedTags = editorTags([...M.savedTags(db), ...selectedTags.values()]);
           suggestions.replaceChildren(...savedTags.map(tag => { const option = node('option'); option.value = tag.label; return option; }));
           for (const chip of tagButtons.values()) chip.remove();
           tagButtons.clear();
@@ -309,7 +314,8 @@
     for (const tag of savedTags) ensureTag(tag);
     customRow.append(customInput, addTag, suggestions);
     const tagHeading = node('div', 'ico-tag-heading'); tagHeading.append(node('span', 'ico-field-label', 'Tags'), manage);
-    tagField.append(tagHeading, tagOptions); editor.body.append(tagField, customRow, tagError);
+    tagField.append(tagHeading, tagOptions, node('p', 'ico-muted', 'Preset tags fill a blank Root cause in exports and are then omitted from Notes.'));
+    editor.body.append(tagField, customRow, tagError);
     const grid = node('div', 'ico-fields ico-note-primary');
     const details = node('details', 'ico-note-details');
     const extraFields = node('div', 'ico-fields');
@@ -333,12 +339,13 @@
         input.setAttribute('aria-describedby', count.id);
         refreshAbstract = () => {
           const value = input.value.trim();
-          const length = [...M.exportNotes({ abstract: value, tags: [...selectedTags.values()].join(', ') })].length;
+          const length = [...M.exportNotes({ abstract: value, tags: [...selectedTags.values()].join(', '), rootCause: inputs.get('rootCause').value })].length;
           count.textContent = value ? `${length} / 200 characters in exported Notes${length > 200 ? ' · Consider shortening' : ''}` : 'No Abstract · Full notes will be exported';
           count.classList.toggle('ico-error', !!value && length > 200);
         };
         input.addEventListener('input', refreshAbstract);
         tagOptions.addEventListener('input', refreshAbstract);
+        inputs.get('rootCause').addEventListener('input', refreshAbstract);
         wrapper.append(help, count); refreshAbstract();
       }
       if (key === 'errorMessage') input.placeholder = 'Exception or error message from the logs; leave blank if unavailable';
