@@ -2,6 +2,8 @@
   const STORAGE_KEY = 'icm-oncall-workspace-v1';
   const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
   const METADATA_FIELDS = ['title', 'severity', 'status', 'day'];
+  // Keep existing labels' colors without offering any built-in tags.
+  const LEGACY_TAG_COLORS = { fixing: 'blue', monitoring: 'green', 'needs pr': 'purple', 'needs help': 'orange', 'needs rca': 'rose', following: 'teal' };
   const LIST_PREFERENCES = ['showTracked', 'showIgnored', 'hideMitigated'];
   const validWorkspaceId = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
   const FIELDS = [
@@ -10,9 +12,9 @@
     ['category', 'RP/Runtime', 120], ['reportedByCustomer', 'Reported by customer', 20],
     ['customersImpacted', 'Customers impacted', 500], ['occurrences', 'Occurrences', 80],
     ['rootCause', 'Root cause', 20000], ['resolution', 'Resolution', 20000],
-    ['notes', 'Notes', 20000], ['errorMessage', 'Error message', 10000],
+    ['abstract', 'Abstract', 20000], ['notes', 'Notes', 20000], ['errorMessage', 'Error message', 10000],
     ['relatedLinks', 'Evidence links (included in Notes)', 10000],
-    ['summaryGroup', 'Summary group', 160]
+    ['summaryGroup', 'Summary group', 160], ['tags', 'Tags', 512]
   ];
   const FIELD_MAP = new Map(FIELDS.map(([key, label, limit]) => [key, { label, limit }]));
   const COLUMNS = [
@@ -24,6 +26,52 @@
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const text = value => typeof value === 'string' ? value.trim() : '';
   const knownText = value => /^(unknown|not\s+established)$/i.test(text(value)) ? '' : typeof value === 'string' ? value : '';
+  const tagKey = label => text(label).replace(/ +/g, ' ').toLowerCase();
+  function tagList(value) {
+    const labels = new Map();
+    for (const raw of text(value).split(',').map(text).filter(Boolean)) {
+      const label = raw.replace(/ +/g, ' ');
+      if (!labels.has(tagKey(label))) labels.set(tagKey(label), label);
+    }
+    return [...labels.values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  }
+  function tagLabel(value) {
+    if (typeof value !== 'string' || !value.trim()) throw new Error('Enter a tag name.');
+    if (/[,\x00-\x1f\x7f\u2028\u2029]/.test(value)) throw new Error('Use a single-line tag name without commas.');
+    const label = value.trim().replace(/ +/g, ' ');
+    if (label.length > 40) throw new Error('Keep each tag name within 40 characters.');
+    return label;
+  }
+  function tagDefinition(label) {
+    const key = tagKey(label);
+    let hash = 0;
+    for (const char of key) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0;
+    const colors = ['blue', 'green', 'purple', 'orange', 'rose', 'teal', 'indigo', 'slate'];
+    const id = [...key].map(char => char.codePointAt(0).toString(16)).join('-');
+    const color = own(LEGACY_TAG_COLORS, key) ? LEGACY_TAG_COLORS[key] : colors[hash % colors.length];
+    return { id: `custom-${id}`, label, color, description: label };
+  }
+  const tagOptions = values => tagList(values.join(', ')).map(tagDefinition);
+  const savedTags = db => tagList([...(db.tagCatalog || []), ...db.reports.flatMap(report => Object.values(report.entries).map(entry => entry.tags || ''))].join(', '));
+  function tagState(db, name) {
+    const key = tagKey(name);
+    const label = savedTags(db).find(label => tagKey(label) === key) || '';
+    const uses = db.reports.flatMap(report => Object.values(report.entries).flatMap(entry => {
+      const label = tagList(entry.tags).find(label => tagKey(label) === key);
+      return label ? [{ reportId: report.id, incidentId: entry.id, label }] : [];
+    })).sort((a, b) => a.reportId.localeCompare(b.reportId) || a.incidentId.localeCompare(b.incidentId));
+    return { label, uses };
+  }
+  function replaceTag(value, from, to) {
+    const labels = tagList(value);
+    if (!labels.some(label => tagKey(label) === tagKey(from))) return value || '';
+    return normalizeTags(labels.flatMap(label => tagKey(label) === tagKey(from) ? to ? [to] : [] : [label]).join(', '));
+  }
+  function normalizeTags(value) {
+    const labels = tagList(value.split(',').filter(label => label.trim()).map(tagLabel).join(', '));
+    if (labels.length > 12) throw new Error('Choose up to 12 tags per incident.');
+    return labels.join(', ');
+  }
   function createdDay(value) {
     // Keep the calendar date displayed by ICM, without machine-local conversion.
     const day = text(value).match(/^(\d{4}-\d{2}-\d{2})(?=$|T|\s)/)?.[1];
@@ -62,7 +110,7 @@
     for (const [key, value] of Object.entries(patch)) {
       if (key !== 'tracked' && !FIELD_MAP.has(key)) throw new Error(`Unknown incident field: ${key}`);
       if (key === 'tracked' ? typeof value !== 'boolean' : typeof value !== 'string') throw new Error(`Invalid value for ${key}.`);
-      const clean = key === 'tracked' ? value : knownText(value.trim());
+      const clean = key === 'tracked' ? value : key === 'tags' ? normalizeTags(value) : knownText(value.trim());
       if (FIELD_MAP.has(key) && clean.length > FIELD_MAP.get(key).limit) throw new Error(`${FIELD_MAP.get(key).label} is too long.`);
       if (key === 'reportedByCustomer' && !['', 'Yes', 'No'].includes(clean)) throw new Error('Choose Yes, No or leave customer reporting blank.');
       if (key === 'day' && clean && createdDay(clean) !== clean) throw new Error('Use the ICM creation date in YYYY-MM-DD format.');
@@ -121,6 +169,17 @@
   const byIncidentId = (a, b) => a.id.localeCompare(b.id, undefined, { numeric: true });
   const relatedEntries = (report, id) => Object.values(report.entries).filter(entry => entry.summaryIncidentId === id)
     .sort(byIncidentId);
+  function mitigationEntries(report, id) {
+    const main = report.entries[id];
+    if (!main?.tracked || main.summaryIncidentId) return [];
+    return [main, ...relatedEntries(report, id)].filter(entry => !/^(Mitigated|Resolved)$/i.test((entry.status || '').trim()));
+  }
+  function mitigationGroupIsCurrent(db, { reportId, incidentId, incidents }) {
+    const report = db.reports.find(item => item.id === reportId), main = report?.entries[incidentId];
+    return db.activeReportId === reportId && !!main?.tracked && !main.summaryIncidentId && !isIgnored(db, incidentId)
+      && incidents.every(item => report.entries[item.id] && !isIgnored(db, item.id)
+        && (item.id === incidentId || report.entries[item.id].summaryIncidentId === incidentId));
+  }
   function relatedIndex(report) {
     const index = new Map();
     for (const entry of Object.values(report.entries)) {
@@ -174,31 +233,48 @@
     if (values.length <= 1) return values[0] || '';
     return nonempty.map(entry => `${entry.id}: ${entry[key]}`).join('\n\n');
   }
+  function exportNotes(entry) {
+    const abstract = knownText(entry.abstract).trim();
+    const notes = knownText(entry.notes), resolution = knownText(entry.resolution), relatedLinks = knownText(entry.relatedLinks);
+    return [
+      text(entry.tags) ? `Tags: ${text(entry.tags)}` : '',
+      abstract || [
+        resolution && resolution !== notes ? `Resolution: ${resolution}` : '',
+        notes,
+        relatedLinks && !notes.includes(relatedLinks) ? `Evidence links:\n${relatedLinks}` : '',
+      ].filter(Boolean).join('\n\n'),
+    ].filter(Boolean).join('\n\n');
+  }
   function exportReport(report, { includeHeaders = true, afterIncident = '' } = {}) {
     const entries = exportEntries(report, afterIncident);
+    const chronologicalEntries = [...entries].sort((a, b) => {
+      const left = createdDay(a.day), right = createdDay(b.day);
+      if (!left || !right) return left ? -1 : right ? 1 : 0;
+      return left.localeCompare(right);
+    });
     const related = relatedIndex(report);
-    const exportGroups = groups(report, entries).map(group => ({ ...group, entries: group.entries.map(entry => ({
-      ...entry, ...Object.fromEntries(FIELDS.map(([key]) => [key, key === 'day' ? createdDay(entry.day) : knownText(entry[key])])),
-      relatedIncidents: related.get(entry.id) || [],
+    const visibleRelated = id => {
+      const items = related.get(id) || [];
+      return items.length > 4 ? [...items.slice(0, 3), null, items.at(-1)] : items;
+    };
+    const exportGroups = groups(report, chronologicalEntries).map(group => ({ ...group, entries: group.entries.map(entry => ({
+      ...entry, ...Object.fromEntries(FIELDS.map(([key]) => [key, key === 'day' ? createdDay(entry.day) : key === 'tags' ? text(entry.tags) : knownText(entry[key])])),
+      relatedIncidents: visibleRelated(entry.id),
     })) }));
     const exportText = (entries, key) => key === 'notes'
-      ? combined(entries.map(entry => ({ ...entry, notes: [
-          entry.resolution && entry.resolution !== entry.notes ? `Resolution: ${entry.resolution}` : '',
-          entry.notes,
-          entry.relatedLinks && !entry.notes.includes(entry.relatedLinks) ? `Evidence links:\n${entry.relatedLinks}` : '',
-        ].filter(Boolean).join('\n\n') })), 'notes')
+      ? combined(entries.map(entry => ({ ...entry, notes: exportNotes(entry) })), 'notes')
       : combined(entries, key);
     const rows = exportGroups.map(group => COLUMNS.map(([key]) => {
       if (key !== 'links') return exportText(group.entries, key);
       return group.entries.map(entry => [
         `${entry.title || `Incident ${entry.id}`}\n${incidentUrl(entry.id)}`,
-        ...entry.relatedIncidents.map(item => `[${item.id}](${incidentUrl(item.id)})`),
+        ...entry.relatedIncidents.map(item => item ? `[${item.id}](${incidentUrl(item.id)})` : '...'),
       ].join('\n')).join('\n\n');
     }));
     const cellStyle = 'border:1px solid #b8c2cc;padding:8px;vertical-align:top;white-space:normal;';
     const tableRows = exportGroups.map(group => `<tr>${COLUMNS.map(([key]) => {
       const value = key === 'links'
-        ? group.entries.map(entry => `<div><a href="${incidentUrl(entry.id)}">${escapeHtml(entry.title || `Incident ${entry.id}`)}</a>${entry.relatedIncidents.map(item => `<br><a href="${incidentUrl(item.id)}">${escapeHtml(item.id)}</a>`).join('')}</div>`).join('')
+        ? group.entries.map(entry => `<div><a href="${incidentUrl(entry.id)}">${escapeHtml(entry.title || `Incident ${entry.id}`)}</a>${entry.relatedIncidents.map(item => item ? `<br><a href="${incidentUrl(item.id)}">${escapeHtml(item.id)}</a>` : '<br>...').join('')}</div>`).join('')
         : key === 'notes' ? linksHtml(exportText(group.entries, key)) : linesHtml(exportText(group.entries, key));
       return `<td style="${cellStyle}">${value}</td>`;
     }).join('')}</tr>`).join('');
@@ -255,9 +331,11 @@
     if (input.listPreferences !== undefined) {
       metadata.listPreferences = listPreferences(input.listPreferences);
     }
-    return { version: 1, ...metadata, activeReportId: seen.has(input.activeReportId) ? input.activeReportId : reports[0]?.id, reports, ignoredIncidents };
+    if (input.tagCatalog !== undefined && !Array.isArray(input.tagCatalog)) throw new Error('Invalid tag catalog in backup.');
+    const tagCatalog = savedTags({ reports, tagCatalog: (input.tagCatalog || []).map(tagLabel) });
+    return { version: 1, ...metadata, activeReportId: seen.has(input.activeReportId) ? input.activeReportId : reports[0]?.id, reports, ignoredIncidents, tagCatalog };
   }
-  const api = { STORAGE_KEY, MAX_BACKUP_BYTES, METADATA_FIELDS, validWorkspaceId, FIELDS, COLUMNS, knownText, createdDay, incidentId, incidentUrl, parseIncidentIds, emptyEntry, patchEntry, reportFields, currentReport, reportForDisplay, triageBase, listPreferences, isIgnored, ignoredEntries, trackedEntries, relatedEntries, relatedIndex, linkedSummary, groups, exportEntries, exportReport, validateBackup, escapeHtml };
+  const api = { STORAGE_KEY, MAX_BACKUP_BYTES, METADATA_FIELDS, tagKey, tagList, tagLabel, tagDefinition, tagOptions, savedTags, tagState, replaceTag, normalizeTags, validWorkspaceId, FIELDS, COLUMNS, knownText, createdDay, incidentId, incidentUrl, parseIncidentIds, emptyEntry, patchEntry, reportFields, currentReport, reportForDisplay, triageBase, listPreferences, isIgnored, ignoredEntries, trackedEntries, relatedEntries, mitigationEntries, mitigationGroupIsCurrent, relatedIndex, linkedSummary, groups, exportEntries, exportNotes, exportReport, validateBackup, escapeHtml };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.IcmOncall = api;
 })(globalThis);

@@ -54,6 +54,55 @@ test('copy-after validates report membership and handles an empty range and stab
   assert.equal(M.exportEntries(source, '  ').length, 3);
 });
 
+test('exports sort by creation Day with unknown dates last and retain the tracking cursor', t => {
+  const source = report([
+    entry('100', 1, { day: '2026-11-01' }),
+    entry('101', 5, { day: '2026-11-16', summaryGroup: 'Shared' }),
+    entry('102', 4, { day: '2026-11-18', summaryGroup: 'Shared' }),
+    entry('103', 3, { day: '2026-11-17' }),
+    entry('104', 8, { day: '' }),
+    entry('105', 6, { day: '2026-11-17' }),
+    entry('106', 7, { day: '2026-02-30' }),
+  ]);
+  const original = JSON.stringify(source);
+  const output = M.exportReport(source, { afterIncident: '100', includeHeaders: false });
+  const dom = new JSDOM(output.html); t.after(() => dom.window.close());
+  assert.deepEqual([...dom.window.document.querySelectorAll('tbody tr')].map(row => row.cells[8].querySelector('a').textContent),
+    ['Incident 101', 'Incident 105', 'Incident 103', 'Incident 104', 'Incident 106']);
+  assert.equal(dom.window.document.querySelector('td').innerHTML, '101: 2026-11-16<br><br>102: 2026-11-18');
+  for (const value of [output.plain, output.csv]) {
+    const positions = ['101', '102', '105', '103', '104', '106'].map(id => value.indexOf(`Incident ${id}`));
+    assert.ok(positions.every((position, index) => position >= 0 && (!index || position > positions[index - 1])));
+    assert.doesNotMatch(value, /Incident 100/);
+  }
+  assert.equal(output.newestIncidentId, '104');
+  assert.equal(output.incidentCount, 6);
+  assert.equal(M.exportReport(source).newestIncidentId, '104');
+  assert.equal(JSON.stringify(source), original);
+});
+
+test('exports abbreviate more than four linked incidents without changing saved associations', t => {
+  for (const count of [0, 3, 4, 5, 8]) {
+    const children = Array.from({ length: count }, (_, i) => entry(String(200 + i), i, { tracked: false, summaryIncidentId: '100' }));
+    const source = report([entry('100', 1), ...children]);
+    const original = JSON.stringify(source);
+    const output = M.exportReport(source, { includeHeaders: false });
+    const dom = new JSDOM(output.html); t.after(() => dom.window.close());
+    const cell = dom.window.document.querySelectorAll('td')[8];
+    const ids = count > 4 ? ['200', '201', '202', String(199 + count)] : children.map(item => item.id);
+    assert.deepEqual([...cell.querySelectorAll('a')].map(link => [link.textContent, link.href]),
+      [['Incident 100', M.incidentUrl('100')], ...ids.map(id => [id, M.incidentUrl(id)])]);
+    assert.equal(cell.innerHTML.includes('<br>...<br>'), count > 4);
+    for (const value of [output.plain, output.csv]) {
+      assert.equal(value.includes('...'), count > 4);
+      for (const id of ids) assert.ok(value.includes(`[${id}](${M.incidentUrl(id)})`));
+      for (const child of children.filter(child => !ids.includes(child.id))) assert.ok(!value.includes(M.incidentUrl(child.id)));
+    }
+    assert.equal(M.relatedEntries(source, '100').length, count);
+    assert.equal(JSON.stringify(source), original);
+  }
+});
+
 async function dashboard(t) {
   const runtime = createRuntime(); const db = await runtime.request('get');
   Object.assign(M.currentReport(db), report([entry('999', 1), entry('31000000000123', 2), entry('123', 3), entry('122', 4)]));

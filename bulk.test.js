@@ -94,6 +94,41 @@ test('bulk Link freezes IDs and report when opened, even if selection and active
   assert.equal($('.ico-selected-count').textContent, '1 selected');
 });
 
+test('Link on a selected row links the entire frozen selection and appends every source note once', async t => {
+  const { runtime, reportId, page, $, select } = await fixture(t);
+  await runtime.request('save', { reportId, incidentId: '900', patch: { tracked: true, notes: 'Main analysis' } });
+  await runtime.request('save', { reportId, incidentId: '123', patch: { notes: 'First analysis' } });
+  await runtime.request('save', { reportId, incidentId: '456', patch: { notes: 'Second analysis' } });
+  await select(['123', '456']);
+  $('[data-action="link"]').click();
+  assert.match($('.ico-editor-header').textContent, /2 selected/);
+  await select(['123', '456', '789']);
+  runtime.failWrites(); $('.ico-summary-choice[data-incident-id="900"]').click();
+  await waitFor(() => $('.ico-form-status')?.textContent.includes('quota'));
+  assert.equal(M.currentReport(await runtime.request('get'), reportId).entries['123'].summaryIncidentId, undefined);
+  runtime.failWrites(false);
+  $('.ico-summary-choice[data-incident-id="900"]').click(); await waitFor(() => !$('.ico-overlay'));
+  const report = M.currentReport(await runtime.request('get'), reportId);
+  assert.deepEqual(M.relatedEntries(report, '900').map(entry => entry.id), ['123', '456']);
+  assert.equal(report.entries['900'].notes, 'Main analysis\nFirst analysis\nSecond analysis');
+  assert.equal(report.entries['456'].notes, 'Second analysis');
+  assert.equal(report.entries['789'], undefined);
+  assert.equal($('.ico-selected-count').textContent, '1 selected');
+  assert.equal($('.ico-bulk-status').textContent, '2 linked.');
+  assert.equal(page.document.querySelectorAll('.ms-DetailsRow[aria-selected="true"]').length, 1);
+});
+
+test('Link on an unselected row keeps its single-incident scope', async t => {
+  const { runtime, reportId, page, $, select } = await fixture(t);
+  await runtime.request('save', { reportId, incidentId: '900', patch: { tracked: true } });
+  await select(['123', '456']);
+  page.document.querySelectorAll('[data-action="link"]')[2].click();
+  assert.match($('.ico-editor-header').textContent, /#789/);
+  $('.ico-summary-choice[data-incident-id="900"]').click(); await waitFor(() => !$('.ico-overlay'));
+  assert.deepEqual(M.relatedEntries(M.currentReport(await runtime.request('get'), reportId), '900').map(entry => entry.id), ['789']);
+  assert.equal($('.ico-selected-count').textContent, '2 selected');
+});
+
 test('bulk Ignore is atomic on invalid IDs, concurrent triage changes and storage failure', async () => {
   const runtime = createRuntime(); let db = await runtime.request('get');
   await runtime.request('save', { reportId: db.activeReportId, incidentId: '456', patch: { tracked: true, notes: 'Preserve me' } });
@@ -135,54 +170,4 @@ test('checkbox selection, recycled rows and legacy selected rows update the bulk
   t.after(legacy.close);
   await waitFor(() => legacy.document.querySelector('.ico-selected-count')?.textContent === '1 selected');
   assert.equal(legacy.document.querySelector('.ico-bulk-actions').hidden, false);
-});
-
-test('batch mitigation freezes selection, deduplicates, skips completed incidents and waits for each confirmed result', async t => {
-  const { api } = await fixture(t);
-  const incidents = [{ id: '123', status: 'Active' }, { id: '456', status: 'Resolved' }, { id: '789', status: 'Active' }, { id: '123' }];
-  const calls = [], saved = []; let release;
-  const pending = api.startBatch(incidents, {
-    startIncident: async (id, options) => {
-      calls.push(id); assert.equal(options.stopOnError, true);
-      if (id === '123') await new Promise(resolve => { release = resolve; });
-      return { status: 'Mitigated' };
-    },
-    onResult: async id => { saved.push(id); },
-  });
-  assert.equal(api.busy(), true);
-  assert.deepEqual(calls, ['123']);
-  assert.throws(() => api.start('999'), /current Quick Mitigate/);
-  await assert.rejects(api.startBatch([{ id: '999' }]), /current Quick Mitigate/);
-  incidents[2].id = '999'; incidents.push({ id: '800' });
-  release(); const result = await pending;
-  assert.deepEqual(calls, ['123', '789']); assert.deepEqual(saved, calls);
-  assert.deepEqual(Array.from(result.completed), calls);
-  assert.deepEqual(Array.from(result.skipped), ['456']);
-  assert.equal(result.stoppedAt, ''); assert.equal(api.busy(), false);
-});
-
-test('batch mitigation stops on failure, cancellation, unconfirmed status or navigation, without retries or later submissions', async t => {
-  const { api } = await fixture(t);
-  for (const failed of [null, { error: 'Validation failed' }, { status: 'Active' }, new Error('Unconfirmed')]) {
-    const calls = [];
-    const result = await api.startBatch(['123', '456', '789'].map(id => ({ id })), { startIncident: async id => {
-      calls.push(id);
-      if (id === '123') return { status: 'Mitigated' };
-      if (failed instanceof Error) throw failed;
-      return failed;
-    } });
-    assert.deepEqual(calls, ['123', '456']); assert.equal(result.stoppedAt, '456');
-    assert.deepEqual(Array.from(result.completed), ['123']); assert.ok(result.error);
-  }
-  let samePage = true; const calls = [];
-  const stopped = await api.startBatch([{ id: '123' }, { id: '456' }], {
-    shouldContinue: () => samePage,
-    startIncident: async id => { calls.push(id); samePage = false; return { status: 'Mitigated' }; },
-  });
-  assert.deepEqual(calls, ['123']); assert.equal(stopped.stoppedAt, '456');
-  const localFailure = await api.startBatch([{ id: '123' }, { id: '456' }], {
-    startIncident: async () => ({ status: 'Mitigated' }), onResult: async () => { throw new Error('Storage quota'); },
-  });
-  assert.deepEqual(Array.from(localFailure.completed), ['123']); assert.equal(localFailure.stoppedAt, '123');
-  assert.match(localFailure.error, /ICM confirmed Mitigated.*Storage quota/);
 });

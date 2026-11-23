@@ -14,7 +14,8 @@ async function dashboard(t, entries) {
   const ids = () => [...page.document.querySelectorAll('#incidents tr')].map(row => row.dataset.incidentId);
   const input = value => { $('#search').value = value; $('#search').dispatchEvent(new page.window.Event('input')); };
   const sort = key => $(`[data-sort="${key}"]`).click();
-  return { runtime, reportId: report.id, page, $, ids, input, sort };
+  const tag = label => $(`#tag-filters [data-tag="${M.tagDefinition(label).id}"]`);
+  return { runtime, reportId: report.id, page, $, ids, input, sort, tag };
 }
 
 test('dashboard sorts columns naturally, keeps unknown values last and restores tracking order without saving', async t => {
@@ -88,4 +89,117 @@ test('search shortcuts focus and clear the report search without interfering wit
   key(page.document.body, '/'); assert.equal(page.document.activeElement, $('#search'));
   input('worker'); key($('#search'), 'Escape'); assert.equal($('#search').value, '');
   $('#add-id').focus(); key($('#add-id'), '/'); assert.equal(page.document.activeElement, $('#add-id'));
+});
+
+test('tag filters cycle through any, include and exclude with exclusion priority and no saved changes', async t => {
+  const { runtime, reportId, page, $, ids, input, tag } = await dashboard(t, [
+    { id: '100', title: 'Worker one', tags: 'Fixing, Needs PR', notes: 'Manual notes' },
+    { id: '200', title: 'Worker two', tags: 'Monitoring, Needs PR' },
+    { id: '300', title: 'Other incident' },
+    { id: '400', title: 'Worker done', tags: 'Monitoring', rootCause: 'Confirmed', resolution: 'Recovered' },
+    { id: '500', title: 'Worker review', tags: 'Needs PR review' },
+  ]);
+  const writes = runtime.writes.length;
+  assert.deepEqual(ids(), ['500', '400', '300', '200', '100']);
+  assert.equal($('[aria-label="Show all tags"]').getAttribute('aria-pressed'), 'true');
+  tag('Fixing').focus(); tag('Fixing').click(); assert.deepEqual(ids(), ['100']);
+  assert.equal(page.document.activeElement, tag('Fixing'));
+  assert.match(tag('Fixing').getAttribute('aria-label'), /Fixing: Include\. Exclude this tag/);
+  tag('Needs PR').click(); assert.deepEqual(ids(), ['200', '100']);
+  tag('Monitoring').click(); assert.deepEqual(ids(), ['400', '200', '100']);
+  tag('Fixing').click(); assert.deepEqual(ids(), ['400', '200']);
+  assert.match(tag('Fixing').getAttribute('aria-label'), /Fixing: Exclude\. Clear this tag filter/);
+  tag('Needs PR').click(); assert.deepEqual(ids(), ['400']);
+  tag('Monitoring').click(); assert.deepEqual(ids(), ['500', '300']);
+  assert.equal($('[aria-label="Show all tags"]').getAttribute('aria-pressed'), 'false');
+  assert.match($('#status').textContent, /Exclude: Fixing, Needs PR, Monitoring/);
+  assert.equal(tag('Needs PR').querySelector('.tag-filter-count').textContent, '(2)');
+  tag('Fixing').click(); tag('Needs PR').click(); tag('Monitoring').click();
+  assert.deepEqual(ids(), ['500', '400', '300', '200', '100']);
+  assert.match(tag('Fixing').getAttribute('aria-label'), /Fixing: Any\. Include this tag/);
+  assert.equal($('[aria-label="Show all tags"]').getAttribute('aria-pressed'), 'true');
+  tag('Needs PR').click(); tag('Monitoring').click(); tag('Fixing').click(); tag('Fixing').click();
+  assert.deepEqual(ids(), ['400', '200']);
+  assert.match($('#status').textContent, /Include any: Needs PR, Monitoring · Exclude: Fixing/);
+  assert.match($('#copy-range-status').textContent, /5 rows to copy/);
+  input('worker'); assert.deepEqual(ids(), ['400', '200']);
+  $('#filter').value = 'incomplete'; $('#filter').dispatchEvent(new page.window.Event('change'));
+  assert.deepEqual(ids(), ['200']);
+  input('one'); assert.deepEqual(ids(), []); assert.equal($('#no-results').hidden, false);
+  assert.equal(runtime.writes.length, writes);
+  await runtime.request('save', { reportId, incidentId: '100', patch: { tags: 'Monitoring, Needs Help' }, base: { tags: 'Fixing, Needs PR' } });
+  assert.deepEqual(ids(), ['100']); assert.equal($('#no-results').hidden, true);
+  assert.equal(tag('Needs PR').querySelector('.tag-filter-count').textContent, '(1)');
+  assert.equal(tag('Fixing').querySelector('.tag-filter-count').textContent, '(0)');
+  $('[aria-label="Show all tags"]').click(); assert.deepEqual(ids(), ['100']);
+  assert.equal(tag('Fixing'), null);
+  assert.doesNotMatch($('#status').textContent, /Include any:|Exclude:/);
+  input('needs help'); assert.deepEqual(ids(), ['100']);
+  const report = M.currentReport(await runtime.request('get'), reportId);
+  assert.equal(report.entries['100'].notes, 'Manual notes');
+  assert.equal(M.exportReport(report).incidentCount, 5);
+  assert.equal(runtime.writes.length, writes + 1);
+});
+
+test('No tags filters untagged incidents independently of named tags and updates after tags are saved', async t => {
+  const { runtime, reportId, $, ids, tag } = await dashboard(t, [
+    { id: '100', title: 'Worker untagged', notes: 'Keep these notes' },
+    { id: '200', title: 'Worker fixing', tags: 'Fixing' },
+    { id: '300', title: 'Other untagged', tags: ' ,  ', rootCause: 'Confirmed', resolution: 'Recovered' },
+    { id: '400', title: 'A custom tag named No tags', tags: 'No tags' },
+    { id: '500', title: 'Not in the report', tracked: false },
+  ]);
+  const noTags = $('#tag-filters [data-tag="no-tags"]');
+  const count = () => noTags.querySelector('.tag-filter-count').textContent;
+  assert.equal(count(), '(2)');
+  noTags.click(); assert.deepEqual(ids(), ['300', '100']);
+  assert.match(noTags.getAttribute('aria-label'), /Untagged incidents: Include/);
+  tag('Fixing').click(); assert.deepEqual(ids(), ['300', '200', '100']);
+  tag('Fixing').click(); assert.deepEqual(ids(), ['300', '100']);
+  noTags.click(); assert.deepEqual(ids(), ['400']);
+  noTags.click(); assert.deepEqual(ids(), ['400', '300', '100']);
+  $('[aria-label="Show all tags"]').click(); assert.deepEqual(ids(), ['400', '300', '200', '100']);
+  tag('No tags').click(); assert.deepEqual(ids(), ['400']);
+  noTags.click(); assert.deepEqual(ids(), ['400', '300', '100']);
+  $('[aria-label="Show all tags"]').click(); noTags.click();
+  await runtime.request('save', { reportId, incidentId: '100', patch: { tags: 'Fixing' }, base: { tags: '' } });
+  assert.deepEqual(ids(), ['300']); assert.equal(count(), '(1)');
+  await runtime.request('save', { reportId, incidentId: '300', patch: { tags: 'Following' }, base: { tags: ' ,  ' } });
+  assert.deepEqual(ids(), []); assert.equal(count(), '(0)');
+  assert.equal($('#no-results').hidden, false);
+  $('[aria-label="Show all tags"]').click(); assert.deepEqual(ids(), ['400', '300', '200', '100']);
+});
+
+test('custom tag filters match case-insensitively and follow tags added or removed in other tabs', async t => {
+  const { runtime, reportId, $, ids, tag } = await dashboard(t, [
+    { id: '100', title: 'Worker one', tags: 'Following, Customer Update' },
+    { id: '200', title: 'Worker two', tags: 'customer update' },
+    { id: '300', title: 'Other incident', tags: 'Unknown' },
+  ]);
+  const selector = `[data-tag="${M.tagDefinition('Customer Update').id}"]`;
+  assert.equal(tag('Unknown').querySelector('.tag-filter-count').textContent, '(1)');
+  $(selector).click(); assert.deepEqual(ids(), ['200', '100']);
+  $(selector).click(); assert.deepEqual(ids(), ['300']);
+  assert.equal($(selector).querySelector('.tag-filter-count').textContent, '(2)');
+  await runtime.request('save', { reportId, incidentId: '100', patch: { tags: 'Following, Rollout 🚀' }, base: { tags: 'Following, Customer Update' } });
+  assert.deepEqual(ids(), ['300', '100']);
+  tag('Rollout 🚀').click(); assert.deepEqual(ids(), ['100']);
+  await runtime.request('save', { reportId, incidentId: '100', patch: { tags: 'Following' }, base: { tags: 'Following, Rollout 🚀' } });
+  assert.deepEqual(ids(), []);
+  assert.equal(tag('Rollout 🚀').querySelector('.tag-filter-count').textContent, '(0)');
+  await runtime.request('save', { reportId, incidentId: '200', patch: { tags: '' }, base: { tags: 'customer update' } });
+  assert.deepEqual(ids(), []);
+  assert.equal($(selector).querySelector('.tag-filter-count').textContent, '(0)');
+  tag('Rollout 🚀').click(); assert.deepEqual(ids(), ['300', '200', '100']);
+  $('[aria-label="Show all tags"]').click();
+  assert.equal($(selector), null);
+  assert.equal(tag('Rollout 🚀'), null);
+  assert.deepEqual(ids(), ['300', '200', '100']);
+  const name = '<img src=x onerror=alert(1)>';
+  await runtime.request('save', { reportId, incidentId: '200', patch: { tags: name }, base: { tags: '' } });
+  const filter = $(`#tag-filters [data-tag="${M.tagDefinition(name).id}"]`);
+  assert.equal(filter.querySelector('.tag-filter-name').textContent, name);
+  assert.equal(filter.querySelector('.tag-filter-count').textContent, '(1)');
+  assert.equal($('#tag-filters img'), null); assert.equal($('#incidents img'), null);
+  filter.click(); assert.deepEqual(ids(), ['200']);
 });

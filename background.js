@@ -1,6 +1,7 @@
 importScripts('model.js');
 importScripts('agent-api.js', 'bridge-client.js');
 importScripts('monitor.js');
+importScripts('dashboard-mitigation.js');
 try { importScripts('bridge-config.js'); } catch { /* Optional local installation. */ }
 const M = IcmOncall;
 IcmSignalRMonitor.install(chrome);
@@ -32,7 +33,7 @@ async function database() {
     return stored;
   }
   const report = newReport({ name: 'Current on-call', startDate: '', endDate: '' });
-  const db = { version: 1, workspaceId: crypto.randomUUID(), activeReportId: report.id, reports: [report] };
+  const db = { version: 1, workspaceId: crypto.randomUUID(), activeReportId: report.id, reports: [report], tagCatalog: [] };
   await chrome.storage.local.set({ [M.STORAGE_KEY]: db });
   agentBridge?.scheduleBackup();
   return db;
@@ -47,13 +48,54 @@ function applySave(db, message) {
   if (message.patch.tracked === true) {
     if (previous.summaryIncidentId) throw new Error(`This incident is linked to #${previous.summaryIncidentId}. Unlink it before tracking it separately, or save notes with tracked: false.`);
     if (message.baseIgnored !== undefined && message.baseIgnored !== ignored) throw new Error('Ignore changed in another window. Reopen this incident and try again.');
-    if (ignored && !message.restoreIgnored) throw new Error('This incident is ignored. Restore it or choose Track in Ignored incidents first.');
+    if (ignored && !message.restoreIgnored) throw new Error('This incident is ignored. Restore it or choose Add to report in Ignored incidents first.');
     if (ignored) db.ignoredIncidents[next.id] = { ...db.ignoredIncidents[next.id], ignored: false, updatedAt: Date.now() };
   }
   if (next.tracked && !previous.tracked) next.trackedAt = Date.now();
   next.updatedAt = Date.now();
   report.entries[next.id] = next;
   report.updatedAt = Date.now();
+}
+
+function applyTagChange(db, message) {
+  const source = M.tagState(db, M.tagLabel(message.label));
+  if (!source.label || JSON.stringify(source) !== JSON.stringify(message.base)) {
+    throw new Error('This tag changed in another window. Close Manage tags and reopen it to review its latest use.');
+  }
+  const target = message.type === 'oncall:delete-tag' ? '' : M.tagLabel(message.name);
+  if (target === source.label) throw new Error('Enter a different tag name.');
+  if (target && M.tagKey(target) !== M.tagKey(source.label) && M.tagState(db, target).label) {
+    throw new Error('A tag with that name already exists. Choose a different name.');
+  }
+  const now = Date.now();
+  for (const use of source.uses) {
+    const report = M.currentReport(db, use.reportId), entry = report.entries[use.incidentId];
+    report.entries[entry.id] = { ...M.patchEntry(entry, { tags: M.replaceTag(entry.tags, source.label, target) }, { tags: entry.tags }), updatedAt: now };
+    report.updatedAt = now;
+  }
+  db.tagCatalog = M.tagList([...db.tagCatalog.filter(label => M.tagKey(label) !== M.tagKey(source.label)), target].join(', '));
+  // Keep one durable, field-scoped undo record in the same atomic write.
+  const names = [...new Set([source.label, target].filter(Boolean).map(M.tagKey))];
+  db.tagUndo = { id: crypto.randomUUID(), source, target, after: names.map(name => ({ name, state: M.tagState(db, name) })) };
+}
+
+function applyTagUndo(db, message) {
+  const undo = db.tagUndo;
+  if (!undo || message.undoId !== undo.id) throw new Error('This tag action is no longer available to undo.');
+  if (undo.after.some(({ name, state }) => JSON.stringify(M.tagState(db, name)) !== JSON.stringify(state))) {
+    throw new Error('These tags changed since this action. Undo cannot replace those newer changes.');
+  }
+  const now = Date.now();
+  for (const use of undo.source.uses) {
+    const report = M.currentReport(db, use.reportId), entry = report.entries[use.incidentId];
+    if (!entry) throw new Error('An affected incident no longer exists. This action cannot be undone.');
+    const labels = M.tagList(entry.tags).filter(label => !undo.target || M.tagKey(label) !== M.tagKey(undo.target));
+    const tags = M.normalizeTags([...labels, use.label].join(', '));
+    report.entries[entry.id] = { ...M.patchEntry(entry, { tags }, { tags: entry.tags }), updatedAt: now };
+    report.updatedAt = now;
+  }
+  db.tagCatalog = M.tagList([...db.tagCatalog.filter(label => M.tagKey(label) !== M.tagKey(undo.target)), undo.source.label].join(', '));
+  delete db.tagUndo;
 }
 
 function applyLinks(db, message) {
@@ -182,6 +224,7 @@ function applyImport(db, imported, restoring) {
   if (restoring && (!M.validWorkspaceId(imported.workspaceId) || !imported.reports.length)) throw new Error('No valid automatic backup is available.');
   const knownIds = new Set([...Object.keys(db.ignoredIncidents || {}), ...db.reports.flatMap(report => Object.keys(report.entries))]);
   db.ignoredIncidents ||= {};
+  db.tagCatalog = M.tagList([...db.tagCatalog, ...imported.tagCatalog].join(', '));
   for (const [id, entry] of Object.entries(imported.ignoredIncidents)) if (!knownIds.has(id)) db.ignoredIncidents[id] = entry;
   // Import as new reports; existing records are never overwritten.
   for (const report of imported.reports) {
@@ -211,6 +254,9 @@ async function handle(message) {
   }
   const db = await database();
   if (message.type === 'oncall:get') return db;
+  // Remember existing labels before an update clears an incident's last use.
+  // The catalog and incident changes commit together after validation succeeds.
+  db.tagCatalog = M.savedTags(db);
   if (message.type === 'oncall:create-report') {
     const report = newReport(message.fields);
     db.reports.push(report);
@@ -222,6 +268,10 @@ async function handle(message) {
     Object.assign(M.currentReport(db, message.reportId), M.reportFields(message.fields), { updatedAt: Date.now() });
   } else if (message.type === 'oncall:save') {
     applySave(db, message);
+  } else if (message.type === 'oncall:rename-tag' || message.type === 'oncall:delete-tag') {
+    applyTagChange(db, message);
+  } else if (message.type === 'oncall:undo-tag') {
+    applyTagUndo(db, message);
   } else if (message.type === 'oncall:link-incidents') {
     applyLinks(db, message);
   } else if (message.type === 'oncall:observe') {
@@ -238,16 +288,19 @@ async function handle(message) {
   } else {
     throw new Error('Unknown workspace action.');
   }
+  db.tagCatalog = M.savedTags(db);
   await chrome.storage.local.set({ [M.STORAGE_KEY]: db });
   if (message.type === 'oncall:restore-backup') agentBridge.resumeBackup();
   else agentBridge?.scheduleBackup();
   return db;
 }
 
+const dashboardMitigation = IcmDashboardMitigation.create({ chrome, model: M, database, enqueue,
+  observe: payload => handle({ type: 'oncall:observe', ...payload }) });
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message?.type?.startsWith('oncall:')) return false;
   if (sender.id !== chrome.runtime.id) return false;
-  const pending = enqueue(() => handle(message));
+  const pending = enqueue(() => message.type.startsWith('oncall:mitigation-') ? dashboardMitigation(message, sender) : handle(message));
   pending.then(data => sendResponse({ ok: true, data }), error => sendResponse({ ok: false, error: error.message || String(error) }));
   return true;
 });

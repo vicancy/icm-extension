@@ -12,7 +12,6 @@
 .ico-button:focus-visible, .ico-input:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .ico-row-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; margin-right: 8px; vertical-align: middle; }
 .ico-row-actions .ico-button { min-height: 22px; height: 22px; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
-.ico-track[aria-pressed="true"] { background: #e7f0ff; border-color: #8ab2ed; color: #174e9d; }
 .ico-notes.ico-has-notes::after { content: ''; width: 5px; height: 5px; background: #2563eb; border-radius: 50%; }
 .ico-ignore { color: #6b6176; }
 .ico-link-incident { color: #285d78; }
@@ -33,6 +32,9 @@
 .ico-bulk-status { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ico-bulk-status:empty { display: none; }
 .ico-mitigate-button { color: #176f56; border-color: #b6d8cc; }
+.ico-native-mitigation { box-sizing: border-box; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 16px; padding: 12px; border: 1px solid #b6d8cc; border-radius: 6px; background: #f4fbf8; color: #172b4d; font: 13px/1.4 "Segoe UI", Arial, sans-serif; }
+.ico-native-mitigation-status { flex: 1 1 300px; }
+.ico-native-mitigation-ids { min-width: 160px; max-width: 100%; flex: 1 1 200px; padding: 5px; border: 1px solid #a3b8ae; border-radius: 4px; }
 .ico-mitigation { position: fixed; z-index: 2147483646; box-sizing: border-box; background: #fff; color: #172b4d; border: 1px solid #94a3b8; border-radius: 10px; box-shadow: 0 16px 50px #172b4d45; font: 13px/1.4 "Segoe UI", Arial, sans-serif; overflow: hidden; }
 .ico-mitigation-window { inset: 12px; margin: auto; width: min(1120px, calc(100vw - 24px)); height: min(820px, calc(100vh - 24px)); display: flex; flex-direction: column; }
 .ico-mitigation-inline { left: 16px; bottom: 76px; width: min(380px, calc(100vw - 32px)); }
@@ -67,6 +69,50 @@
 .ico-editor-footer { flex: 0 0 auto; display: flex; gap: 8px; align-items: center; border-top: 1px solid #e3e9f1; padding: 14px 24px; background: #f8fafc; }
 .ico-form-status { flex: 1; margin: 0; font: 12px/1.4 "Segoe UI", Arial, sans-serif; }
 .ico-error { color: #b42332 !important; }
+.ico-incident-title { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.ico-incident-metadata { margin: 6px 0 0; color: #6b7b90; font-size: 12px; }
+.ico-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ico-note-tags { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.ico-note-tags > .ico-tags { flex: 1; min-width: 0; }
+.ico-tag-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.ico-tag-manage { border: 0; background: transparent; color: #185abe; padding: 3px 0; font-size: 12px; }
+.ico-tag-manager { width: min(560px, 100%); }
+.ico-tag-manage-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #e3e9f1; }
+.ico-tag-manage-row:last-child { border-bottom: 0; }
+.ico-tag-info, .ico-tag-manage-row > .ico-field { flex: 1 1 180px; min-width: 0; margin: 0; }
+.ico-tag-info { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.ico-tag-info > .ico-muted { color: #6b7b90; font-size: 12px; }
+.ico-tag-actions { display: flex; flex-shrink: 0; gap: 6px; margin-left: auto; }
+.ico-tag-delete { color: #b42332; }
+.ico-tag-undo { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-bottom: 6px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f4f8fc; }
+.ico-tag-undo[hidden] { display: none; }
+.ico-tag-undo > span { min-width: 0; overflow-wrap: anywhere; }
+.ico-tag-undo-button { flex-shrink: 0; }
+.ico-tag { --tag-ink: #51667f; --tag-bg: #edf2f8; --tag-border: #cbd5e1; display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--tag-border); border-radius: 999px; background: var(--tag-bg); color: var(--tag-ink); font: 600 12px/1.4 "Segoe UI", Arial, sans-serif; white-space: nowrap; }
+.ico-tag[data-tag-color="blue"] { --tag-ink: #1558a6; --tag-bg: #eaf2ff; --tag-border: #b4cff4; }
+.ico-tag[data-tag-color="green"] { --tag-ink: #17633d; --tag-bg: #e8f6ed; --tag-border: #a8d8b9; }
+.ico-tag[data-tag-color="purple"] { --tag-ink: #6a37a0; --tag-bg: #f2eafa; --tag-border: #d3b9eb; }
+.ico-tag[data-tag-color="orange"] { --tag-ink: #93420a; --tag-bg: #fff1df; --tag-border: #f0c28c; }
+.ico-tag[data-tag-color="rose"] { --tag-ink: #9b275b; --tag-bg: #fbeaf1; --tag-border: #eab2cb; }
+.ico-tag[data-tag-color="teal"] { --tag-ink: #116769; --tag-bg: #e5f5f5; --tag-border: #a1d6d7; }
+.ico-tag[data-tag-color="indigo"] { --tag-ink: #4542a0; --tag-bg: #eeedff; --tag-border: #bdbbeb; }
+.ico-tag[data-tag-color="slate"] { --tag-ink: #465467; --tag-bg: #edf1f6; --tag-border: #bbc6d4; }
+.ico-tag[data-tag^="custom-"] { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.ico-tag-custom { border-style: dashed; }
+.ico-custom-tag-row { display: flex; gap: 8px; margin-top: 10px; }
+.ico-custom-tag-row[hidden] { display: none; }
+.ico-custom-tag-row .ico-input { flex: 1; min-width: 0; max-width: 320px; padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; color: #172b4d; background: #fff; font: 13px/1.4 "Segoe UI", Arial, sans-serif; }
+.ico-tag-error { margin: 6px 0 0; font-size: 12px; }
+.ico-tag-error:empty { display: none; }
+button.ico-tag[aria-pressed="false"] { background: #fff; }
+button.ico-tag[aria-pressed="true"] { background: var(--tag-bg); box-shadow: inset 0 0 0 1px var(--tag-ink); }
+button.ico-tag-option[aria-pressed="true"]::before { content: '✓'; font-weight: 700; }
+button.ico-tag:hover:not(:disabled) { background: var(--tag-bg); border-color: var(--tag-ink); color: var(--tag-ink); }
+button.ico-tag:focus-visible { outline: 2px solid var(--tag-ink); outline-offset: 2px; }
+button.ico-tag:disabled { opacity: .55; cursor: wait; }
+.ico-note-details { margin-top: 20px; border-top: 1px solid #e3e9f1; padding-top: 14px; }
+.ico-note-details > summary { cursor: pointer; color: #33465e; font-weight: 600; }
+.ico-note-details > summary:focus-visible { outline: 2px solid #185abe; outline-offset: 4px; }
 .ico-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
 .ico-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0 0 14px; padding: 0; color: #33465e; font: 13px/1.4 "Segoe UI", Arial, sans-serif; }
 .ico-fields .ico-field { margin: 0; }
@@ -74,6 +120,7 @@
 .ico-field-label { font-weight: 600; }
 .ico-field .ico-input { display: block; box-sizing: border-box; width: 100%; max-width: none; height: auto; min-height: 35px; margin: 0; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #172b4d; font: 13px/1.5 "Segoe UI", Arial, sans-serif; box-shadow: none; }
 .ico-field textarea.ico-input { resize: vertical; min-height: 85px; white-space: pre-wrap; }
+.ico-note-primary textarea.ico-input { min-height: 65px; }
 .ico-check { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-weight: 500; }
 .ico-check input { width: 16px; height: 16px; margin: 0; accent-color: #185abe; }
 .ico-link { color: #185abe; text-decoration: none; }

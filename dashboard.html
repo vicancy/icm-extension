@@ -36,12 +36,16 @@
       <div class="list-toolbar">
         <div class="report-search"><label for="search" class="sr-only">Search this report</label><div class="search-input"><input id="search" type="search" placeholder="Search ID, title, notes…  /" aria-label="Search tracked incidents" aria-describedby="search-help" aria-controls="incidents" autocomplete="off"><button id="clear-search" class="ico-button" type="button" title="Clear search">Clear</button></div><p id="search-help" class="sr-only">Match all keywords across incident details and related ICMs. Press / to search.</p></div>
         <select id="filter" aria-label="Filter incidents"><option value="all">All tracked incidents</option><option value="incomplete">Needs summary</option></select>
-        <form id="add-form"><input id="add-id" placeholder="Incident ID or ICM URL" aria-label="Incident ID or ICM URL" required><button class="ico-button" type="submit">+ Track</button></form>
+        <form id="add-form"><input id="add-id" placeholder="Incident ID or ICM URL" aria-label="Incident ID or ICM URL" required><button class="ico-button" type="submit">+ Add to report</button></form>
+      </div>
+      <div class="tag-filter-bar">
+        <p id="tag-filter-help" class="tag-filter-help">Click a tag to cycle: Any → Include (+) → Exclude (−). No tags matches untagged incidents. Match any included filter; exclusions take priority.</p>
+        <div id="tag-filters" class="tag-filters" role="group" aria-label="Filter by tag" aria-describedby="tag-filter-help"></div>
       </div>
       <div class="list-summary"><div id="status" class="page-status" role="status">Loading your workspace…</div><button id="reset-sort" class="ico-button" type="button" title="Restore newest-tracked-first order">Reset sort</button></div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="Tracked incidents table"><table class="incident-table tracked-table">
         <caption class="sr-only">Click a column heading to sort ascending or descending. Empty values stay last.</caption>
-        <colgroup><col class="col-created"><col class="col-severity"><col class="col-id"><col class="col-title"><col class="col-status"><col class="col-root"><col class="col-resolution"><col class="col-notes"><col class="col-group"><col class="col-actions"></colgroup>
+        <colgroup><col class="col-created"><col class="col-severity"><col class="col-id"><col class="col-title"><col class="col-status"><col class="col-root"><col class="col-resolution"><col class="col-abstract"><col class="col-notes"><col class="col-group"><col class="col-actions"></colgroup>
         <thead><tr>
           <th scope="col" aria-sort="none"><button class="column-sort" data-sort="day" title="Incident creation date (YYYY-MM-DD)"><span class="sort-label">Created</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
           <th scope="col" aria-sort="none"><button class="column-sort" data-sort="severity"><span class="sort-label">Sev</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
@@ -50,12 +54,13 @@
           <th scope="col" aria-sort="none"><button class="column-sort" data-sort="status"><span class="sort-label">Status</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
           <th scope="col" aria-sort="none"><button class="column-sort" data-sort="rootCause"><span class="sort-label">Root cause</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
           <th scope="col" aria-sort="none"><button class="column-sort" data-sort="resolution"><span class="sort-label">Resolution</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+          <th scope="col" aria-sort="none"><button class="column-sort" data-sort="abstract" title="Short summary used in the exported Notes column"><span class="sort-label">Abstract</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
           <th scope="col" aria-sort="none"><button class="column-sort" data-sort="notes"><span class="sort-label">Notes</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
           <th scope="col" aria-sort="none"><button class="column-sort" data-sort="summaryGroup"><span class="sort-label">Summary group</span><span class="sort-indicator" aria-hidden="true">↕</span></button></th>
           <th scope="col">Actions</th>
         </tr></thead><tbody id="incidents"></tbody></table></div>
-      <div id="no-results" class="empty-state" hidden><h2>No matching incidents</h2><p>Try fewer keywords, clear search, or select All tracked incidents.</p></div>
-      <div id="empty" class="empty-state" hidden><span class="empty-icon">☆</span><h2>No tracked incidents yet</h2><p>Click Track beside an incident in ICM, or paste its ID above.<br>Record the root cause and resolution as you work.</p></div>
+      <div id="no-results" class="empty-state" hidden><h2>No matching incidents</h2><p>Try fewer keywords, clear search, or select All tags and All tracked incidents.</p></div>
+      <div id="empty" class="empty-state" hidden><span class="empty-icon">☆</span><h2>No incidents in this report yet</h2><p>Click Add to report beside an incident in ICM, or paste its ID above.<br>Record the root cause and resolution as you work.</p></div>
     </section>
   </main>
 </body>

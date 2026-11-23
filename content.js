@@ -32,15 +32,19 @@
   function detailSnapshot() {
     const id = M.incidentId(location.href);
     if (!id) return null;
-    const titleId = document.title.match(/^Incident\s+(\d+)/i)?.[1];
+    const pageTitle = document.title.trim().replace(/\s*[-–]\s*IcM\s*$/i, '');
+    const titlePrefix = /^Incident(?:\s*[-–]\s*|\s+)(\d+)\b\s*[:\-–]?\s*/i;
+    const titleId = pageTitle.match(titlePrefix)?.[1];
     if (titleId && titleId !== id) return { id, title: '' };
-    const title = document.title.replace(/^Incident\s+\d+\s*[:\-]?\s*/i, '').replace(/\s*[-–]\s*IcM\s*$/i, '').trim();
+    // ICM can keep a generic tab title, especially on restricted incidents.
+    // It is page chrome, not incident metadata, and must not replace a saved title.
+    const title = titleId ? pageTitle.replace(titlePrefix, '').trim() : '';
     const status = document.querySelector('[data-testid="incident-lifecycle"]')?.textContent.trim();
     // The native Duration card distinguishes Incident created from Source created
     // and Impact start. Read it only when present; never open/load it automatically.
     const createdLabel = [...document.querySelectorAll('h3')].find(label => /^Incident created:?$/i.test(label.textContent.trim()));
     const day = M.createdDay(createdLabel?.nextElementSibling?.querySelector('time')?.textContent);
-    return { id, title: title && title !== 'IcM' && title !== id ? title : '', ...(status ? { status } : {}), ...(day ? { day } : {}) };
+    return { id, title: title && !/^(?:IcM|Details|Incident details)$/i.test(title) && title !== id ? title : '', ...(status ? { status } : {}), ...(day ? { day } : {}) };
   }
   const metadata = snapshot => Object.fromEntries(METADATA_FIELDS.filter(key => snapshot[key]).map(key => [key, snapshot[key]]));
   const isQueryPage = () => /\/incidents\/(?:queries|search)(?:\/|$)/i.test(location.pathname);
@@ -52,6 +56,9 @@
   }
   function rowFiltered(snapshot, context) {
     if (!context.isQuery || !snapshot) return false;
+    // The dedicated native mitigation view must show its frozen targets even
+    // when report filters normally hide tracked or linked incidents.
+    if (mitigate.nativeTargets().includes(snapshot.id)) return false;
     const ignored = M.isIgnored(db, snapshot.id);
     const tracked = !ignored && context.report.entries[snapshot.id]?.tracked;
     const linked = M.linkedSummary(context.displayedReport, snapshot.id);
@@ -168,6 +175,7 @@
     if (!db) return;
     context ||= listContext();
     const related = M.relatedIndex(context.report);
+    const selectedIds = new Set(selectedIncidents(context).map(item => item.id));
     for (const controls of document.querySelectorAll('.ico-row-actions, .ico-detail-actions')) {
       const row = controls.closest(ROWS);
       const snapshot = row ? context.rows.get(row) : controls._snapshot?.();
@@ -177,38 +185,51 @@
       const ignored = M.isIgnored(db, snapshot.id);
       const tracked = !ignored && entry?.tracked;
       const linkedId = entry?.summaryIncidentId;
-      const track = controls.querySelector('[data-action="track"]');
-      track.textContent = tracked ? 'Tracked' : 'Track';
-      track.setAttribute('aria-pressed', String(!!tracked));
-      track.setAttribute('aria-label', `${tracked ? 'Untrack' : 'Track'} incident ${snapshot.id}`);
-      track.title = ignored ? 'Restore this incident and track it in the current report' : 'Include or remove this incident from the current report';
-      track.disabled = !!linkedId;
-      if (linkedId) track.title = `Unlink from #${linkedId} before tracking separately`;
       const link = controls.querySelector('[data-action="link"]');
       const relatedCount = related.get(snapshot.id)?.length || 0;
       link.textContent = linkedId ? `Linked #${linkedId}` : tracked || relatedCount ? `Related (${relatedCount})` : 'Link';
       link.title = tracked || relatedCount ? 'Manage related ICMs' : 'Link to a tracked incident';
       link.setAttribute('aria-label', linkedId ? `Change summary link for incident ${snapshot.id}` : tracked || relatedCount ? `Related ICMs for incident ${snapshot.id}` : `Link incident ${snapshot.id} to a tracked incident`);
+      if (selectedIds.size > 1 && selectedIds.has(snapshot.id)) {
+        link.textContent = `Link (${selectedIds.size})`;
+        link.title = `Link all ${selectedIds.size} selected incidents to a tracked incident`;
+        link.setAttribute('aria-label', `Link ${selectedIds.size} selected incidents`);
+      }
       const ignore = controls.querySelector('[data-action="ignore"]');
       ignore.textContent = ignored ? 'Restore' : 'Ignore';
       ignore.setAttribute('aria-label', `${ignored ? 'Restore' : 'Ignore'} incident ${snapshot.id}`);
       ignore.title = ignored ? 'Stop ignoring this incident; do not add it to the report' : 'Hide this incident across reports until restored. Notes are kept.';
       const notes = controls.querySelector('[data-action="notes"]');
-      notes.setAttribute('aria-label', `Notes for incident ${snapshot.id}`);
-      notes.classList.toggle('ico-has-notes', !!(entry?.rootCause || entry?.resolution || entry?.notes));
+      notes.textContent = tracked || linkedId ? 'Edit notes' : 'Add to report';
+      notes.setAttribute('aria-label', `${notes.textContent} for incident ${snapshot.id}`);
+      notes.title = [linkedId ? `Notes for incident linked to #${linkedId}` : notes.textContent, entry?.tags].filter(Boolean).join(' · ');
+      notes.classList.toggle('ico-has-notes', !!(entry?.rootCause || entry?.resolution || entry?.notes || entry?.tags));
       const quick = controls.querySelector('[data-action="mitigate"]');
       if (quick) {
         const status = mitigate.result(snapshot.id) || snapshot.status;
         const done = /^(Mitigated|Resolved)$/i.test(status || '');
-        quick.textContent = mitigate.active() === snapshot.id ? 'Mitigating…' : done ? status : 'Mitigate';
+        const needsAttention = mitigate.needsAttention(snapshot.id);
+        quick.textContent = needsAttention ? 'Needs attention' : mitigate.active() === snapshot.id ? 'Mitigating…' : done ? status : 'Mitigate';
         quick.disabled = mitigate.busy() || done;
-        quick.setAttribute('aria-label', `${done ? status : 'Mitigate'} incident ${snapshot.id}`);
+        quick.setAttribute('aria-label', needsAttention ? `Needs attention for incident ${snapshot.id}` : `${done ? status : 'Mitigate'} incident ${snapshot.id}`);
       }
     }
     if (toolbar) {
       const name = toolbar.querySelector('.ico-report-name'); name.textContent = context.report.name; name.title = context.report.name;
     }
     filterRows(context);
+  }
+  function openSelectionLink(incidents, anchor) {
+    if (!incidents.length || bulkBusy || mitigate.busy() || editor?.panel.isConnected) return;
+    const sourceUrl = location.href;
+    editor = UI.openLinkPicker({ db, reportId: report().id, incidents, returnFocus: anchor, onChange: async payload => {
+      db = await request('link-incidents', payload);
+      if (payload.targetId && location.href === sourceUrl && report().id === payload.reportId) deselectIncidents(incidents);
+      refreshControls();
+      const status = toolbar?.querySelector('.ico-bulk-status');
+      if (status) { status.textContent = status.title = `${payload.incidents.length} linked.`; status.classList.remove('ico-error'); }
+      return db;
+    } });
   }
   function bulkControls() {
     const wrapper = UI.node('div', 'ico-bulk-actions'); wrapper.hidden = true;
@@ -218,17 +239,7 @@
     const quick = UI.button('Mitigate', 'ico-mitigate-button'); quick.dataset.action = 'mitigate-selected'; quick.setAttribute('aria-label', 'Mitigate selected incidents');
     const status = UI.node('span', 'ico-bulk-status'); status.setAttribute('role', 'status');
     function showStatus(message, error = false) { status.textContent = message; status.title = message; status.classList.toggle('ico-error', error); }
-    link.addEventListener('click', () => {
-      const incidents = selectedIncidents();
-      if (!incidents.length || bulkBusy || mitigate.busy() || editor?.panel.isConnected) return;
-      const sourceUrl = location.href;
-      editor = UI.openLinkPicker({ db, reportId: report().id, incidents, returnFocus: link, onChange: async payload => {
-        db = await request('link-incidents', payload);
-        if (payload.targetId && location.href === sourceUrl && report().id === payload.reportId) deselectIncidents(incidents);
-        refreshControls();
-        showStatus(`${payload.incidents.length} linked.`); return db;
-      } });
-    });
+    link.addEventListener('click', () => openSelectionLink(selectedIncidents(), link));
     ignore.addEventListener('click', async () => {
       const incidents = selectedIncidents();
       if (!incidents.length || bulkBusy || mitigate.busy()) return;
@@ -250,7 +261,7 @@
       if (!event.isTrusted || bulkBusy || mitigate.busy()) return;
       const incidents = selectedIncidents(); if (!incidents.length) return;
       const selectedReportId = report().id, sourceUrl = location.href;
-      bulkBusy = true; showStatus('Mitigating…'); refreshControls();
+      bulkBusy = true; showStatus('Opening native mitigation…'); refreshControls();
       try {
         const result = await mitigate.startBatch(incidents, {
           shouldContinue: () => location.href === sourceUrl && report().id === selectedReportId,
@@ -259,7 +270,8 @@
             refreshControls();
           },
         });
-        showStatus(`${result.completed.length} mitigated · ${result.skipped.length} skipped${result.stoppedAt ? ` · Stopped at #${result.stoppedAt}: ${result.error}` : ''}`, !!result.stoppedAt);
+        showStatus(result.opened ? 'Complete mitigation in the ICM form.' : result.pending ? 'Load this batch in the ICM list, then open its mitigation form.'
+          : `${result.completed.length} mitigated · ${result.skipped.length} skipped${result.stoppedAt ? ` · Stopped at #${result.stoppedAt}: ${result.error}` : ''}`, !!result.stoppedAt);
       } catch (error) { showStatus(error.message, true); }
       finally { bulkBusy = false; refreshControls(); }
     });
@@ -271,20 +283,21 @@
     const selectedReport = report();
     const entry = selectedReport.entries[snapshot.id] || M.emptyEntry(snapshot.id);
     const ignored = M.isIgnored(db, snapshot.id);
-    editor = UI.openEditor({ report: selectedReport, entry, snapshot, ignored, returnFocus: anchor, onSave: async (patch, base) => {
+    editor = UI.openEditor({ report: selectedReport, entry, tagCatalog: M.savedTags(db), snapshot, ignored, returnFocus: anchor, onSave: async (patch, base) => {
       db = await request('save', { reportId: selectedReport.id, incidentId: snapshot.id, patch, base, restoreIgnored: ignored, baseIgnored: ignored }); refreshControls();
     } });
   }
   function controls(getSnapshot, className) {
     const wrapper = UI.node('span', className); wrapper._snapshot = getSnapshot;
     wrapper.setAttribute('data-selection-disabled', 'true');
-    const track = UI.button('Track', 'ico-track'); track.dataset.action = 'track';
-    const notes = UI.button('Notes', 'ico-notes'); notes.dataset.action = 'notes';
+    const notes = UI.button('Add to report', 'ico-notes'); notes.dataset.action = 'notes';
     const ignore = UI.button('Ignore', 'ico-ignore'); ignore.dataset.action = 'ignore';
     const link = UI.button('Link', 'ico-link-incident'); link.dataset.action = 'link';
-    wrapper.append(track, notes, link, ignore);
+    wrapper.append(notes, link, ignore);
     link.addEventListener('click', () => {
       const snapshot = getSnapshot(); if (!snapshot || !db || editor?.panel.isConnected) return;
+      const incidents = selectedIncidents();
+      if (incidents.length > 1 && incidents.some(item => item.id === snapshot.id)) { openSelectionLink(incidents, link); return; }
       const selectedReport = report();
       const onChange = async payload => { db = await request('link-incidents', payload); refreshControls(); return db; };
       if (selectedReport.entries[snapshot.id]?.tracked || M.relatedEntries(selectedReport, snapshot.id).length) {
@@ -310,17 +323,6 @@
       wrapper.append(quick);
     }
     for (const name of ['pointerdown', 'mousedown', 'click', 'dblclick', 'keydown', 'keyup']) wrapper.addEventListener(name, event => event.stopPropagation());
-    track.addEventListener('click', async () => {
-      const snapshot = getSnapshot();
-      if (!snapshot || !db) return;
-      const selectedReport = report();
-      const ignored = M.isIgnored(db, snapshot.id);
-      const tracked = ignored || !selectedReport.entries[snapshot.id]?.tracked;
-      track.disabled = true;
-      try { db = await request('save', { reportId: selectedReport.id, incidentId: snapshot.id, patch: { ...metadata(snapshot), tracked }, restoreIgnored: ignored, baseIgnored: ignored }); refreshControls(); }
-      catch (error) { UI.toast(error.message, true); }
-      finally { track.disabled = false; refreshControls(); }
-    });
     ignore.addEventListener('click', async () => {
       const snapshot = getSnapshot(); if (!snapshot || !db) return;
       const selectedReport = report(); const ignored = !M.isIgnored(db, snapshot.id);
@@ -419,6 +421,8 @@
       toolbar.append(name, open, ignored, filters, bulkControls());
     }
     positionToolbar();
+    const nativePanel = document.querySelector('.ico-native-mitigation');
+    if (nativePanel && toolbar?.isConnected && nativePanel.nextElementSibling !== toolbar) toolbar.before(nativePanel);
     refreshControls(context);
     publishObservations(snapshots, context);
   }
@@ -454,7 +458,7 @@
     // exposing them to a bulk action; other page enhancement stays debounced.
     if (db && mutations.some(mutation => mutation.type === 'attributes'
       && ['aria-selected', 'aria-checked', 'checked', 'class'].includes(mutation.attributeName)
-      && mutation.target.closest?.(ROWS) && !mutation.target.closest('.ico-row-actions'))) filterRows();
+      && mutation.target.closest?.(ROWS) && !mutation.target.closest('.ico-row-actions'))) refreshControls();
     if (!mutations.some(mutation => {
       const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
       if (target?.closest('.ico-row-actions, .ico-detail-actions, .ico-overlay, .ico-toolbar, .ico-toast, .ico-mitigation')) return false;
@@ -476,5 +480,31 @@
     if (event.target.closest?.(ROWS) && !event.target.closest('.ico-row-actions')) { clearTimeout(timer); timer = setTimeout(enhance, 0); }
   }, true);
   setInterval(() => { if (location.href !== currentUrl) { currentUrl = location.href; enhance(); } }, 500);
-  request('get').then(value => { db = value; enhance(); }).catch(error => UI.toast(error.message, true));
+  async function acceptDashboardMitigation() {
+    if (window.top !== window || (!M.incidentId(location.href) && !isQueryPage())) return;
+    // Only the service worker can hand this newly opened tab a single-use launch.
+    // URL parameters, page messages and ordinary incident navigation never start it.
+    const job = await request('mitigation-claim');
+    if (!job) return;
+    const publish = fields => request('mitigation-result', { runId: job.runId, ...fields });
+    const sourceUrl = new URL(location.href);
+    const shouldContinue = () => (job.mode === 'native' ? location.pathname === sourceUrl.pathname : location.href === sourceUrl.href)
+      && M.mitigationGroupIsCurrent(db, job);
+    let result;
+    try {
+      result = await mitigate.startBatch(job.incidents, { shouldContinue,
+        selectTargets: job.mode === 'native',
+        onOpened: () => publish({ nativeOpened: true }),
+        onAttention: error => { publish({ error }).catch(() => {}); },
+        startIncident: (id, options) => mitigate.start(id, { ...options, waitForReady: true }),
+        onResult: async (incidentId, confirmed) => {
+          const saved = await publish({ incidentId, status: confirmed.status });
+          if (saved.stopped) throw new Error('This batch has stopped. Review the remaining linked incidents in ICM.');
+        } });
+    } catch (error) { await publish(); throw error; }
+    if (result.stoppedAt) await publish({ error: `Stopped at #${result.stoppedAt}: ${result.error}` });
+    UI.toast(result.opened ? 'Complete mitigation in the ICM form.' : result.pending ? 'Load the batch IDs in the ICM list, then open the native mitigation form.'
+      : `${result.completed.length} mitigated · ${result.skipped.length} already closed${result.stoppedAt ? ` · Stopped at #${result.stoppedAt}: ${result.error}` : ''}`, !!result.stoppedAt);
+  }
+  request('get').then(value => { db = value; enhance(); return acceptDashboardMitigation(); }).catch(error => UI.toast(error.message, true));
 })();

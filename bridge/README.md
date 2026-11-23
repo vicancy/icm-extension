@@ -15,6 +15,23 @@ Reload the unpacked extension in `edge://extensions/` once and refresh the dashb
 
 The CLI starts the local bridge as a hidden background process when needed. It binds only to `127.0.0.1:4176`. The Windows installer also adds `ICM On-call Workspace.vbs` to the current user's Startup folder; this starts Node hidden at sign-in. Keep the extension folder and Node.js in place. If upgrading a running bridge, stop the old Node process for `bridge/server.cjs`, then run `node bridge/cli.cjs status` to start the new version. Keep Edge running; the extension reconnects automatically. There is no report-import step and no requirement to keep the dashboard tab open. If multiple Edge profiles load the same configured extension, the first authenticated profile owns the connection; other profiles are refused rather than silently switching the write target.
 
+## Install the Codex skill
+
+After installing the local service above, run `node bridge/cli.cjs status` and verify `connected: true` with Edge running. From the checkout's root, copy the skill into your Codex skills folder:
+
+```powershell
+$meoncallCodexHome = $env:CODEX_HOME
+if (-not $meoncallCodexHome) { $meoncallCodexHome = Join-Path $env:USERPROFILE '.codex' }
+$meoncallSkillDir = Join-Path $meoncallCodexHome 'skills/meoncall'
+if (Test-Path -LiteralPath $meoncallSkillDir) { throw 'MeOncall skill already exists; compare and update the installed copy, preserving personal changes.' }
+New-Item -ItemType Directory -Path $meoncallSkillDir -Force | Out-Null
+Copy-Item -LiteralPath './skills/meoncall/SKILL.md' -Destination $meoncallSkillDir
+```
+
+Start a new Codex chat and try: "Use $meoncall to list my reports."
+
+The installer saves the checkout location in `~/.icm-oncall-workspace/bridge.json` for the skill to discover from other workspaces. If the checkout moves, rerun the installer there and follow the restart/reload instructions above. After pulling skill updates, merge them into your installed copy, preserving local customizations.
+
 ## Automatic local backup
 
 The installer enables a single latest JSON backup at `~/.icm-oncall-workspace/backup/oncall-workspace-backup.json`, outside the Edge profile. Successful browser saves trigger a backup, and reconnecting backs up any changes made while the bridge was unavailable. The dashboard's **More** menu shows the last success and any failure; **Copy backup path** provides the file path and **Back up now** retries when connected. The backup includes all reports, annotations, Ignore/Restore decisions and list preferences. It never includes the bridge token/config, and it is not uploaded to a remote service.
@@ -25,7 +42,7 @@ This protects against extension/profile removal, not loss of the same computer o
 
 ## Agent workflow
 
-For Codex, [install the `$meoncall` skill](../README.md#install-the-codex-skill).
+For Codex, [install the `$meoncall` skill](#install-the-codex-skill).
 
 For manual CLI use from any working directory, replace the example checkout path below with your own. JSON file paths are relative to your current working directory:
 
@@ -61,9 +78,13 @@ Choose the active report from `list_reports`, read the incident, then save. Writ
 
 For handoff fields, set `day` only from the actual ICM incident creation date (`YYYY-MM-DD`, matching the page's displayed timezone), never the alert/source creation or tracking date. Set `rootCause` to a concise cause summary, `notes` to analysis and evidence (including query links), and `errorMessage` to actual log exceptions/errors. Leave unknown/unestablished fields empty. The exported Bug column automatically links each incident title to its ICM URL; do not put evidence queries there. Legacy `relatedLinks` are exported in Notes. Preserve confidence limits and missing evidence in the analysis.
 
-`read_incident` also returns `ignored`. An ignored incident cannot be implicitly retracked by `save_incident`. To save authorized notes while keeping it ignored, explicitly include `"tracked": false` in `fields`; the user can Restore or Track it through **Ignored incidents**. Ignore/Restore and official mitigation are not exposed by this local notes API. `list_reports` counts exclude ignored incidents.
+`read_incident` also returns `ignored`. An ignored incident cannot be implicitly retracked by `save_incident`. To save authorized notes while keeping it ignored, explicitly include `"tracked": false` in `fields`; the user can **Restore** or **Add to report** through **Ignored incidents**. Ignore/Restore and official mitigation are not exposed by this local notes API. `list_reports` counts exclude ignored incidents.
 
-`read_incident` returns `relatedIncidentIds` for a main summary and `entry.summaryIncidentId` for a related incident. Use `"tracked": false` when saving linked incidents' notes. Manage links through **Link** / **Related ICMs** in the dashboard; see [linking behavior](../README.md#data-and-behavior) for summary merges and Notes handling.
+`abstract` is an optional local summary for the exported Notes column. A nonempty Abstract replaces the full Resolution/Notes/evidence text in the export while retaining automatically included tags. Include key outcomes and uncertainty; aim for 200 characters including the tag prefix and spacing. Empty Abstract restores the full export. Save with `base.abstract` when replacing an existing value; the original annotations and official IcM fields stay unchanged.
+
+`read_incident` returns `relatedIncidentIds` for a main summary and `entry.summaryIncidentId` for a related incident. Use `"tracked": false` when saving linked incidents' notes. Manage links through **Link** / **Related ICMs** in the dashboard; see [linking behavior](../README.md#related-incidents) for summary merges and Notes handling.
+
+`tags` is a comma-separated string of custom local follow-up labels, for example `"tags": "Customer Update, Rollout"`. There are no default labels or exclusive combinations. Use `"tags": ""` to clear that incident's assignments. Each name is limited to 40 characters without commas or line breaks, with up to 12 tags per incident. Labels are deduplicated ignoring case and sorted alphabetically. Successful saves remember names in the shared `tagCatalog` so other incidents can select them even after their last assignment is cleared; the catalog is included in backups and merged on import. Supply `base.tags` with its last-read string when replacing existing tags. ICM status changes do not clear tags; exports include assignments in Notes.
 
 ## HTTP contract
 

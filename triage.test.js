@@ -6,6 +6,7 @@ const M = require('./model');
 const { createRuntime, loadPage, waitFor, root } = require('./test/runtime');
 
 const click = element => element.click();
+const add = element => { click(element); const doc = element.ownerDocument; doc.querySelector('.ico-editor-form').dispatchEvent(new doc.defaultView.Event('submit', { bubbles: true, cancelable: true })); };
 const row = page => page.document.querySelector('.ms-DetailsRow');
 const button = (page, action) => page.document.querySelector(`[data-action="${action}"]`);
 const hidden = page => row(page).classList.contains('ico-row-hidden');
@@ -14,13 +15,13 @@ function change(page, element, value) { element.checked = value; element.dispatc
 
 test('tracking hides query rows, shared visibility preferences reveal them, and untracking restores pending work', async t => {
   const runtime = createRuntime(); const a = open(t, runtime); const b = open(t, runtime);
-  await waitFor(() => button(a, 'track') && button(b, 'track'));
-  click(button(a, 'track')); await waitFor(() => hidden(a) && hidden(b));
+  await waitFor(() => button(a, 'notes') && button(b, 'notes'));
+  add(button(a, 'notes')); await waitFor(() => hidden(a) && hidden(b));
   assert.equal(M.trackedEntries(M.reportForDisplay(await runtime.request('get'))).length, 1);
   change(a, a.document.querySelector('[name="showTracked"]'), true);
   await waitFor(() => !hidden(a) && !hidden(b));
   assert.equal(b.document.querySelector('[name="showTracked"]').checked, true);
-  const reload = open(t, runtime); await waitFor(() => button(reload, 'track'));
+  const reload = open(t, runtime); await waitFor(() => button(reload, 'notes'));
   assert.equal(hidden(reload), false);
   change(a, a.document.querySelector('[name="showTracked"]'), false);
   await waitFor(() => hidden(a));
@@ -36,9 +37,9 @@ test('hidden Fluent rows collapse their minimum-height cells and recover when se
   const page = open(t, runtime, { html: `<style>.ms-List-cell { min-height:24px; }${fs.readFileSync(path.join(root, 'content.css'), 'utf8')}</style><div class="ms-List"><div class="ms-List-surface"><div class="ms-List-page">${cellHtml('123')}${cellHtml('456')}</div><div class="ms-List-page" style="height:240px"></div></div></div>` });
   const cells = [...page.document.querySelectorAll('.ms-List-cell')];
   const display = element => page.window.getComputedStyle(element).display;
-  await waitFor(() => button(page, 'track'));
+  await waitFor(() => button(page, 'notes'));
   assert.equal(page.window.getComputedStyle(cells[0]).minHeight, '24px');
-  click(cells[0].querySelector('[data-action="track"]'));
+  add(cells[0].querySelector('[data-action="notes"]'));
   await waitFor(() => hidden(page));
   assert.equal(display(cells[0]), 'none');
   assert.equal(display(cells[1]), 'block');
@@ -98,10 +99,10 @@ test('Ignored list searches, restores pending incidents, and explicitly tracks t
   search.value = '123'; search.dispatchEvent(new manager.window.Event('input'));
   click(manager.document.querySelector('[aria-label="Restore incident 123"]'));
   await waitFor(() => !hidden(list) && !manager.document.querySelector('#incidents tr'));
-  assert.equal(button(list, 'track').textContent, 'Track');
+  assert.equal(button(list, 'notes').textContent, 'Add to report');
   click(button(list, 'ignore')); await waitFor(() => manager.document.querySelector('#incidents tr'));
   const next = await runtime.request('create-report', { fields: { name: 'New rotation' } });
-  click(manager.document.querySelector('[aria-label="Track incident 123"]'));
+  add(manager.document.querySelector('[aria-label="Add to report for incident 123"]'));
   await waitFor(() => !manager.document.querySelector('#incidents tr') && dashboard.document.querySelector('#incidents tr'));
   const result = await runtime.request('get');
   assert.equal(M.currentReport(result, next.activeReportId).entries['123'].tracked, true);
@@ -111,8 +112,8 @@ test('Ignored list searches, restores pending incidents, and explicitly tracks t
 
 test('filtered selections are cleared through native controls, with a visible fallback when a control is unavailable', async t => {
   const runtime = createRuntime(); const page = open(t, runtime);
-  await waitFor(() => button(page, 'track'));
-  click(button(page, 'track')); await waitFor(() => hidden(page));
+  await waitFor(() => button(page, 'notes'));
+  add(button(page, 'notes')); await waitFor(() => hidden(page));
   row(page).setAttribute('aria-selected', 'true'); await waitFor(() => !hidden(page));
   assert.match(page.document.querySelector('.ico-hidden-count').textContent, /1 selected kept visible/);
   row(page).setAttribute('aria-selected', 'false'); await waitFor(() => hidden(page));

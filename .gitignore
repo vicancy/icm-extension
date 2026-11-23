@@ -1,4 +1,5 @@
 node_modules/
+.aidevops/
 test/screenshots/
 bridge-config.js
 oncall-workspace-backup*.json

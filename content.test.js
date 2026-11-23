@@ -7,6 +7,7 @@ const { createRuntime, loadPage, waitFor } = require('./test/runtime');
 
 const click = element => element.dispatchEvent(new element.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const set = (doc, name, value) => { const input = doc.querySelector(`[name="${name}"]`); input.value = value; input.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true })); };
+const add = element => { click(element); submit(element.ownerDocument); };
 const submit = doc => doc.querySelector('.ico-editor-form').dispatchEvent(new doc.defaultView.Event('submit', { bubbles: true, cancelable: true }));
 
 test('list controls track an incident and save its private notes without modifying native headers', async t => {
@@ -15,9 +16,13 @@ test('list controls track an incident and save its private notes without modifyi
   await waitFor(() => d.querySelector('.ico-row-actions'));
   assert.equal(d.querySelector('[role="columnheader"]').textContent, 'Title');
   assert.equal(d.querySelectorAll('.ico-row-actions').length, 1);
-  click(d.querySelector('[data-action="track"]'));
-  await waitFor(() => d.querySelector('[data-action="track"]').textContent === 'Tracked');
+  add(d.querySelector('[data-action="notes"]'));
+  await waitFor(() => d.querySelector('[data-action="notes"]').textContent === 'Edit notes');
   click(d.querySelector('[data-action="notes"]'));
+  for (const name of M.METADATA_FIELDS) assert.equal(d.querySelector(`.ico-editor [name="${name}"]`), null);
+  assert.equal(d.querySelector('.ico-incident-title').textContent, 'A sample incident');
+  assert.equal(d.querySelector('.ico-incident-metadata').textContent, 'Sev 3 · Active');
+  assert.equal(d.querySelector('.ico-note-details').open, false);
   set(d, 'rootCause', 'Regional capacity exhausted'); set(d, 'resolution', 'Requested more capacity'); set(d, 'notes', 'Waiting for the owning team');
   submit(d);
   await waitFor(() => !d.querySelector('.ico-editor'));
@@ -33,15 +38,15 @@ test('recycled rows and removed controls bind to the current incident ID', async
   await waitFor(() => d.querySelector('.ico-row-actions'));
   const link = d.querySelector('[data-automation-key="Title"] a');
   link.href = 'https://portal.microsofticm.com/imp/v5/incidents/details/456'; link.textContent = 'The next incident';
-  await waitFor(() => d.querySelector('[data-action="track"]').getAttribute('aria-label') === 'Track incident 456');
-  click(d.querySelector('[data-action="track"]'));
-  await waitFor(() => d.querySelector('[data-action="track"]').textContent === 'Tracked');
+  await waitFor(() => d.querySelector('[data-action="notes"]').getAttribute('aria-label') === 'Add to report for incident 456');
+  add(d.querySelector('[data-action="notes"]'));
+  await waitFor(() => d.querySelector('[data-action="notes"]').textContent === 'Edit notes');
   const report = M.currentReport(await runtime.request('get'));
   assert.equal(report.entries['123'], undefined); assert.equal(report.entries['456'].title, 'The next incident');
   d.querySelector('.ico-row-actions').remove();
   await waitFor(() => d.querySelector('.ico-row-actions'));
   assert.equal(d.querySelectorAll('.ico-row-actions').length, 1);
-  assert.equal(d.querySelector('[data-action="track"]').textContent, 'Tracked');
+  assert.equal(d.querySelector('[data-action="notes"]').textContent, 'Edit notes');
 });
 
 test('the toolbar stays inline through query/detail navigation and native control remounts', async t => {
@@ -111,7 +116,8 @@ test('a failed save leaves the draft visible and retry succeeds', async t => {
   assert.equal(d.querySelector('[name="notes"]').value, 'Do not lose this draft');
   runtime.failWrites(false); submit(d); await waitFor(() => !d.querySelector('.ico-editor'));
   const entry = M.currentReport(await runtime.request('get')).entries['123'];
-  assert.equal(entry.notes, 'Do not lose this draft'); assert.equal(entry.tracked, false);
+  assert.equal(entry.notes, 'Do not lose this draft'); assert.equal(entry.tracked, true);
+  assert.equal(entry.title, 'A sample incident'); assert.equal(entry.severity, '3'); assert.equal(entry.status, 'Active');
 });
 
 test('concurrent notes edits report a conflict without replacing the unsaved draft', async t => {
@@ -142,15 +148,15 @@ test('embedded incident pages share notes with the list and follow detail route 
   t.after(parent.close); t.after(frame.close);
   await waitFor(() => frame.document.querySelector('.ico-detail-actions'));
   assert.equal(frame.document.querySelector('.ico-toolbar'), null);
-  click(frame.document.querySelector('[data-action="track"]'));
-  await waitFor(() => parent.document.querySelector('[data-action="track"]')?.textContent === 'Tracked');
+  add(frame.document.querySelector('[data-action="notes"]'));
+  await waitFor(() => parent.document.querySelector('[data-action="notes"]')?.textContent === 'Edit notes');
   click(frame.document.querySelector('[data-action="notes"]')); set(frame.document, 'rootCause', 'Dependency timeout'); submit(frame.document);
   await waitFor(() => !frame.document.querySelector('.ico-editor'));
   assert.ok(parent.document.querySelector('.ico-has-notes'));
   frame.window.history.pushState({}, '', '/imp/v5/incidents/details/456/summary');
-  await waitFor(() => frame.document.querySelector('[data-action="track"]').getAttribute('aria-label') === 'Track incident 456');
-  click(frame.document.querySelector('[data-action="track"]'));
-  await waitFor(() => frame.document.querySelector('[data-action="track"]').textContent === 'Tracked');
+  await waitFor(() => frame.document.querySelector('[data-action="notes"]').getAttribute('aria-label') === 'Add to report for incident 456');
+  add(frame.document.querySelector('[data-action="notes"]'));
+  await waitFor(() => frame.document.querySelector('[data-action="notes"]').textContent === 'Edit notes');
   const report = M.currentReport(await runtime.request('get'));
   assert.equal(report.entries['123'].rootCause, 'Dependency timeout'); assert.equal(report.entries['456'].rootCause, '');
   assert.equal(report.entries['456'].title, '');
@@ -159,7 +165,7 @@ test('embedded incident pages share notes with the list and follow detail route 
 test('native status changes update the snapshot without overwriting annotations', async t => {
   const runtime = createRuntime(); const page = loadPage(runtime); t.after(page.close); const d = page.document;
   await waitFor(() => d.querySelector('.ico-row-actions'));
-  click(d.querySelector('[data-action="track"]')); await waitFor(() => d.querySelector('[data-action="track"]').textContent === 'Tracked');
+  add(d.querySelector('[data-action="notes"]')); await waitFor(() => d.querySelector('[data-action="notes"]').textContent === 'Edit notes');
   const reportId = (await runtime.request('get')).activeReportId;
   await runtime.request('save', { reportId, incidentId: '123', patch: { resolution: 'Restarted worker' } });
   d.querySelector('[data-automation-key="State"]').textContent = 'Mitigated';
@@ -181,14 +187,14 @@ test('Created Time backfills legacy records and follows recycled rows without co
   await waitFor(() => runtime.data[M.STORAGE_KEY].reports[0].entries['123'].day === '2026-11-16');
   assert.equal(runtime.data[M.STORAGE_KEY].reports[0].entries['123'].notes, 'Keep my analysis');
   click(d.querySelector('[data-action="notes"]'));
-  assert.equal(d.querySelector('[name="day"]').readOnly, true);
-  assert.equal(d.querySelector('[name="day"]').value, '2026-11-16');
+  assert.equal(d.querySelector('[name="day"]'), null);
+  assert.match(d.querySelector('.ico-incident-metadata').textContent, /Created 2026-11-16/);
   submit(d); await waitFor(() => !d.querySelector('.ico-editor'));
   const link = d.querySelector('[data-automation-key="Title"] a');
   link.href = '/imp/v5/incidents/details/456'; link.textContent = 'Next incident';
   d.querySelector('[data-automation-key="CreatedDate"] time').textContent = '2026-11-17 01:00 GMT+8';
-  await waitFor(() => d.querySelector('[data-action="track"]').getAttribute('aria-label') === 'Track incident 456');
-  click(d.querySelector('[data-action="track"]'));
+  await waitFor(() => d.querySelector('[data-action="notes"]').getAttribute('aria-label') === 'Add to report for incident 456');
+  add(d.querySelector('[data-action="notes"]'));
   await waitFor(() => runtime.data[M.STORAGE_KEY].reports[0].entries['456']?.day === '2026-11-17');
   assert.equal(runtime.data[M.STORAGE_KEY].reports[0].entries['123'].day, '2026-11-16');
 });
@@ -202,16 +208,16 @@ test('detail Day uses Incident created, never source, impact, comments or stale 
     <p>Created at 2026-11-14 08:00 GMT+8</p>` });
   t.after(page.close); const d = page.document;
   await waitFor(() => d.querySelector('.ico-detail-actions'));
-  click(d.querySelector('[data-action="track"]'));
-  await waitFor(() => d.querySelector('[data-action="track"]').textContent === 'Tracked');
+  add(d.querySelector('[data-action="notes"]'));
+  await waitFor(() => d.querySelector('[data-action="notes"]').textContent === 'Edit notes');
   assert.equal(runtime.data[M.STORAGE_KEY].reports[0].entries['123'].day, '');
   const dateCard = d.createElement('div');
   dateCard.innerHTML = '<h3>Incident created</h3><h3><time datetime="2026-11-15T16:01:00Z">2026-11-16 00:01 GMT+8</time></h3>';
   d.body.append(dateCard);
   await waitFor(() => runtime.data[M.STORAGE_KEY].reports[0].entries['123'].day === '2026-11-16');
   page.window.history.pushState({}, '', '/imp/v5/incidents/details/456/summary');
-  await waitFor(() => d.querySelector('[data-action="track"]').getAttribute('aria-label') === 'Track incident 456');
-  click(d.querySelector('[data-action="track"]'));
+  await waitFor(() => d.querySelector('[data-action="notes"]').getAttribute('aria-label') === 'Add to report for incident 456');
+  add(d.querySelector('[data-action="notes"]'));
   await waitFor(() => runtime.data[M.STORAGE_KEY].reports[0].entries['456']);
   assert.equal(runtime.data[M.STORAGE_KEY].reports[0].entries['456'].day, '');
 });
@@ -240,8 +246,8 @@ test('a stale tab cannot repeatedly overwrite metadata observed in another tab',
   const runtime = createRuntime(); const older = loadPage(runtime); const newer = loadPage(runtime);
   t.after(older.close); t.after(newer.close);
   await waitFor(() => older.document.querySelector('.ico-row-actions') && newer.document.querySelector('.ico-row-actions'));
-  click(older.document.querySelector('[data-action="track"]'));
-  await waitFor(() => newer.document.querySelector('[data-action="track"]').textContent === 'Tracked');
+  add(older.document.querySelector('[data-action="notes"]'));
+  await waitFor(() => newer.document.querySelector('[data-action="notes"]').textContent === 'Edit notes');
   newer.document.querySelector('[data-automation-key="State"]').textContent = 'Mitigated';
   await waitFor(() => runtime.data[M.STORAGE_KEY].reports[0].entries['123'].status === 'Mitigated');
   older.document.body.append(older.document.createElement('p'));
@@ -358,15 +364,15 @@ test('dashboard tracks incidents, edits notes, filters incomplete work and remov
   const runtime = createRuntime(); const page = loadPage(runtime, { dashboard: true }); t.after(page.close); const d = page.document;
   await waitFor(() => d.querySelector('#reports').options.length);
   d.querySelector('#add-id').value = '123'; d.querySelector('#add-form').dispatchEvent(new page.window.Event('submit', { bubbles: true, cancelable: true }));
-  await waitFor(() => d.querySelector('#incidents tr'));
-  click(d.querySelector('[aria-label="Edit notes for incident 123"]'));
+  await waitFor(() => d.querySelector('.ico-editor'));
+  assert.equal(d.querySelector('#incidents tr'), null);
   set(d, 'rootCause', 'Capacity'); set(d, 'resolution', 'Increased allocation'); set(d, 'notes', 'Verified recovery'); submit(d);
   await waitFor(() => !d.querySelector('.ico-editor'));
   assert.equal(d.querySelector('#filter option[value="incomplete"]').textContent, 'Needs summary (0)');
   d.querySelector('#filter').value = 'incomplete'; d.querySelector('#filter').dispatchEvent(new page.window.Event('change'));
   assert.equal(d.querySelectorAll('#incidents tr').length, 0);
   d.querySelector('#filter').value = 'all'; d.querySelector('#filter').dispatchEvent(new page.window.Event('change'));
-  click(d.querySelector('[aria-label="Untrack incident 123"]'));
+  click(d.querySelector('[aria-label="Remove incident 123 from report"]'));
   await waitFor(() => !d.querySelector('#incidents tr'));
   assert.equal(M.currentReport(await runtime.request('get')).entries['123'].notes, 'Verified recovery');
 });

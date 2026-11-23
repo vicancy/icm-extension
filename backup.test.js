@@ -11,7 +11,7 @@ const { createBridgeServer } = require('./bridge/server.cjs');
 const { installStartup } = require('./bridge/startup.cjs');
 const { createRuntime, loadPage, waitFor } = require('./test/runtime');
 const TOKEN = 'b'.repeat(64), ID = 'b'.repeat(32);
-const fixture = () => ({ version: 1, workspaceId: crypto.randomUUID(), activeReportId: 'report-1',
+const fixture = () => ({ version: 1, workspaceId: crypto.randomUUID(), activeReportId: 'report-1', tagCatalog: ['Unused label'],
   reports: [{ id: 'report-1', name: 'Rotation', startDate: '', endDate: '', createdAt: 1, updatedAt: 2,
     entries: { '123': { ...M.emptyEntry('123'), notes: 'Manual analysis\nEvidence kept verbatim.', rootCause: 'Confirmed cause', resolution: 'Recovered', tracked: false } } }],
   ignoredIncidents: { '456': { id: '456', ignored: true, title: 'Buildout', ignoredAt: 3, updatedAt: 3 } }, listPreferences: { showIgnored: true } });

@@ -313,10 +313,10 @@ test('query Link picker attaches the visible incident, filters it, and can unlin
   $('[name="showTracked"]').checked = true; $('[name="showTracked"]').dispatchEvent(new page.window.Event('change', { bubbles: true }));
   await waitFor(() => !$('.ms-DetailsRow').classList.contains('ico-row-hidden'));
   assert.equal($('[data-action="link"]').textContent, 'Linked #900');
-  assert.equal($('[data-action="track"]').disabled, true);
+  assert.equal($('[data-action="notes"]').textContent, 'Edit notes');
   $('[data-action="link"]').click(); $('.ico-related-item button').click();
   await waitFor(() => $('[data-action="link"]').textContent === 'Link');
-  assert.equal($('[data-action="track"]').disabled, false);
+  assert.equal($('[data-action="notes"]').textContent, 'Add to report');
 });
 
 test('linked selections without a native checkbox stay visible as a fallback, and untracking or ignoring the summary returns children', async t => {

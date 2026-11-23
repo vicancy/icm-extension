@@ -1,7 +1,8 @@
 (() => {
   const DEFAULTS = Object.freeze({ steps: 'Auto recovered', howFixed: 'Transient', causedByChange: false, region: 'Global' });
   const CLOSED = new Set(['Mitigated', 'Resolved']);
-  const text = element => (element?.getAttribute('aria-label') || element?.textContent || '').replace(/[\ue000-\uf8ff]/g, '').replace(/\s+/g, ' ').trim();
+  const cleanText = value => value.replace(/[\ue000-\uf8ff]/g, '').replace(/\s+/g, ' ').trim();
+  const text = element => cleanText(element?.getAttribute('aria-label') || element?.textContent || '');
   const visible = element => !!element && !element.closest('[hidden], [aria-hidden="true"]') && element.ownerDocument.defaultView.getComputedStyle(element).display !== 'none'
     && ![...ancestors(element)].some(parent => parent.ownerDocument.defaultView.getComputedStyle(parent).display === 'none');
   function* ancestors(element) { for (let parent = element.parentElement; parent; parent = parent.parentElement) yield parent; }
@@ -70,7 +71,8 @@
       if (element.type === 'radio') return ![...dialog.querySelectorAll('input[type="radio"]')].some(other => other.name === element.name && other.checked);
       return element.type === 'checkbox' ? !element.checked : !element.value.trim();
     });
-    return !!required || [...dialog.querySelectorAll('[aria-invalid="true"],[role="status"]')].some(element => element.getAttribute('aria-invalid') === 'true' || /field is required|invalid value/i.test(element.textContent));
+    return !!required || [...dialog.querySelectorAll('[aria-invalid="true"],[role="status"]')].some(element => element.getAttribute('aria-invalid') === 'true' || /field is required|invalid value/i.test(element.textContent))
+      || !!dialog.querySelector('[role="tab"] [data-icon-name="StatusErrorFull"]');
   }
 
   async function run(doc, id, options = {}) {
@@ -83,6 +85,11 @@
     const click = element => {
       check();
       if (!element?.isConnected || element.ownerDocument !== doc || !enabled(element)) throw new Error('ICM does not allow this action right now.');
+      // HTMLElement.click() does not move focus like a user click. Native
+      // fields also commit edits on blur, before the next control is activated.
+      element.focus();
+      check();
+      if (!element.isConnected) throw new Error('The ICM control changed. Complete the action in ICM.');
       element.click();
     };
     check();
@@ -97,41 +104,83 @@
     }
     click(action);
     const dialog = await waitFor(() => dialogFor(doc), options);
+    const tabNames = [...dialog.querySelectorAll('[role="tab"]')].filter(visible).map(text);
+    const supportedTabs = ['General', 'Root cause details', 'Agent feedback'];
+    if (tabNames[0] !== 'General' || tabNames.some((name, index) => !supportedTabs.includes(name)
+      || (index && supportedTabs.indexOf(name) <= supportedTabs.indexOf(tabNames[index - 1])))) {
+      throw new Error('ICM requires an additional step. Complete it in the form.');
+    }
     const general = find(dialog, '[role="tab"]', 'General');
-    if (general) click(general);
+    if (general.getAttribute('aria-selected') !== 'true') click(general);
     const steps = await waitFor(() => find(dialog, '[role="textbox"],textarea', 'Mitigation steps'), options);
     check(); putText(steps, defaults.steps);
+    const howFixedControl = () => find(dialog, '[role="combobox"]', 'How fixed');
+    const waitForHowFixed = () => waitFor(() => {
+      check();
+      const element = howFixedControl();
+      const title = element?.querySelector('.ms-Dropdown-title') || element;
+      // aria-label names the field, not its selected value. This confirms the
+      // visible choice; the native Next button then validates and saves the step.
+      return element && element.getAttribute('aria-expanded') !== 'true'
+        && element.getAttribute('aria-invalid') !== 'true'
+        && !element.querySelector('.ms-Dropdown-titleIsPlaceHolder,[aria-invalid="true"]')
+        && cleanText(title.textContent) === defaults.howFixed;
+    }, options, `ICM did not keep How fixed = ${defaults.howFixed}. Quick Mitigate stopped. Choose How fixed and complete the form in ICM.`);
     const how = await waitFor(() => {
-      const element = find(dialog, '[role="combobox"]', 'How fixed');
+      const element = howFixedControl();
       return element && !/Loading/.test(element.textContent) && enabled(element) && element;
     }, options);
+    step(`Selecting How fixed: ${defaults.howFixed}…`);
     click(how);
-    const reason = await waitFor(() => find(doc, '[role="option"]', defaults.howFixed), options, `ICM does not offer ${defaults.howFixed}. Choose How fixed in the form.`);
+    const reason = await waitFor(() => {
+      check();
+      const control = howFixedControl();
+      const listId = control?.getAttribute('aria-controls');
+      const list = listId ? doc.getElementById(listId) : find(doc, '[role="listbox"]', 'How fixed');
+      return visible(list) && find(list, '[role="option"]', defaults.howFixed);
+    }, options, `ICM does not offer ${defaults.howFixed}. Choose How fixed in the form.`);
     click(reason);
-    step('Using Auto recovered / Transient…');
-
-    const rootTab = find(dialog, '[role="tab"]', 'Root cause details');
-    if (rootTab) {
-      click(rootTab);
-      const noChange = await waitFor(() => [...dialog.querySelectorAll('input[type="radio"]')].find(input => visible(input) && [...input.labels || []].some(label => text(label) === (defaults.causedByChange ? 'Yes' : 'No'))), options);
-      click(noChange);
-      if (!noChange.checked) throw new Error('Select whether a change caused the incident in ICM.');
-    }
-    if (general) click(general);
+    await waitForHowFixed();
+    step('Completing General: mitigation details and region…');
     const field = regionField(dialog);
-    if (field && !hasRegion(field)) {
+    if (!field) throw new Error('ICM did not show Impacted region(s). Complete the form in ICM.');
+    if (!hasRegion(field)) {
       if (!defaults.region) throw new Error('Select Impacted region(s) in ICM, then finish the form. Quick Mitigate has stopped before submission.');
       click(find(field, 'button', 'Add'));
       const picker = await waitFor(() => find(field, '[role="combobox"]', 'picker'), options);
       click(picker);
       click(await waitFor(() => find(doc, '[role="option"]', defaults.region), options));
-      await waitFor(() => hasRegion(field), options);
+      await waitFor(() => { check(); return hasRegion(regionField(dialog)); }, options);
     }
     const date = dialog.querySelector('input[placeholder="Select date time..."]');
     if (date && !date.value.trim()) throw new Error('Enter the mitigation time in ICM, then finish the form.');
-    const tabs = [...dialog.querySelectorAll('[role="tab"]')].filter(visible);
-    if (tabs.some(tab => !['General', 'Root cause details', 'Agent feedback'].includes(text(tab)))) throw new Error('ICM requires an additional step. Complete it in the form.');
-    if (tabs.length) click(tabs.at(-1));
+    for (let index = 1; index < tabNames.length; index++) {
+      const previous = tabNames[index - 1], name = tabNames[index];
+      step(`Validating ${previous} in ICM…`);
+      const next = await waitFor(() => find(dialog, 'button', 'Next'), options);
+      check(); next.focus();
+      // Give blur-driven form updates a turn before native validation. A
+      // rendered dropdown title alone is not proof the wizard saved the value.
+      await new Promise(resolve => setTimeout(resolve, options.pollMs || 100));
+      check();
+      if (previous === 'General') {
+        await waitForHowFixed();
+        if (!hasRegion(regionField(dialog))) throw new Error('Select Impacted region(s) in ICM, then finish the form.');
+      }
+      // Follow the wizard's save/validation path instead of jumping between
+      // tabs with unfinished General fields and then revisiting stale values.
+      click(next);
+      await waitFor(() => {
+        check();
+        return find(dialog, '[role="tab"]', name)?.getAttribute('aria-selected') === 'true';
+      }, options, `ICM needs additional required information in ${previous}. Complete the highlighted fields in ICM.`);
+      if (name === 'Root cause details') {
+        step('Completing Root cause details…');
+        const noChange = await waitFor(() => [...dialog.querySelectorAll('input[type="radio"]')].find(input => visible(input) && [...input.labels || []].some(label => text(label) === (defaults.causedByChange ? 'Yes' : 'No'))), options);
+        click(noChange);
+        if (!noChange.checked) throw new Error('Select whether a change caused the incident in ICM.');
+      }
+    }
     const submit = await waitFor(() => find(dialog, 'button', 'Submit'), options);
     // Let ICM's field validators settle after changing tabs. Never submit twice
     // or interpret a closed dialog alone as a successful server-side change.
@@ -150,14 +199,16 @@
   }
 
   let active, batch;
+  const native = IcmNativeMitigation;
   const results = new Map();
   const listeners = new Set();
   const notify = () => listeners.forEach(fn => fn());
+  native.subscribe(notify);
   function managedFrame() {
     try { return !!window.frameElement?.classList.contains('ico-mitigation-frame'); } catch { return false; }
   }
   function start(id, options = {}) {
-    if (active || (batch && options.batch !== batch)) throw new Error('Finish or close the current Quick Mitigate action first.');
+    if (active || native.busy() || (batch && options.batch !== batch)) throw new Error('Finish or close the current Quick Mitigate action first.');
     if (!/^\d{1,20}$/.test(id)) throw new Error('Invalid incident ID.');
     const UI = IcmOncallUI;
     const controller = new AbortController();
@@ -193,6 +244,11 @@
         if (IcmOncall.incidentId(location.href) === id) {
           targetDoc = document;
           panel.classList.add('ico-mitigation-inline');
+          if (options.waitForReady) await waitFor(() => {
+            if (IcmOncall.incidentId(location.href) !== id || (options.shouldContinue && !options.shouldContinue())) throw new Error('The page or report changed. Mitigation stopped.');
+            try { assertIncident(document, id, controller.signal); } catch { return false; }
+            return state(document) && (CLOSED.has(state(document)) || find(document, 'button', 'More lifecycle actions') || find(document, 'button,[role="menuitem"]', 'Mitigate'));
+          }, { signal: controller.signal, timeoutMs: 30000 }, 'The ICM page could not finish loading. Review it in ICM.');
         } else {
           panel.classList.add('ico-mitigation-window');
           frame = UI.node('iframe', 'ico-mitigation-frame'); frame.title = `Mitigate incident ${id} in ICM`;
@@ -209,6 +265,8 @@
         if (controller.signal.aborted) return;
         panel.dataset.busy = 'false'; panel.dataset.dirty = 'true';
         status.textContent = error.message; status.classList.add('ico-error'); close.textContent = 'Close';
+        notify();
+        options.onAttention?.();
         // Stop the batch immediately, while leaving this native form available.
         // A later manual completion must not resume the rest of the batch.
         if (options.stopOnError) finish({ error: error.message });
@@ -227,34 +285,30 @@
     return promise;
   }
   async function startBatch(incidents, options = {}) {
-    if (active || batch) throw new Error('Finish or close the current Quick Mitigate action first.');
-    if (!Array.isArray(incidents) || !incidents.length || incidents.length > 200 || incidents.some(item => !/^\d{1,20}$/.test(item?.id))) throw new Error('Choose between 1 and 200 valid incidents.');
-    // Freeze the IDs at the click; selection changes never add work to this run.
-    const selected = [...new Map(incidents.map(item => [item.id, { id: item.id, status: item.status }])).values()];
-    const outcome = { completed: [], skipped: [], stoppedAt: '', error: '' };
+    if (active || batch || native.busy()) throw new Error('Finish or close the current Quick Mitigate action first.');
+    if (native.isListPage()) return native.start(incidents, { ...options, onResult: async (id, result) => {
+      await options.onResult?.(id, result);
+      results.set(id, result.status); notify();
+      setTimeout(() => { results.delete(id); notify(); }, 60000);
+    } });
+    // Detail pages may run a single incident. Multiple incidents always use
+    // the native list action, never a sequence of detail pages or iframes.
+    if (!Array.isArray(incidents) || incidents.length !== 1 || typeof incidents[0]?.id !== 'string' || !/^\d{1,20}$/.test(incidents[0].id)) throw new Error('Open this batch in the ICM incident list to use native bulk Mitigate.');
+    const item = { ...incidents[0] }, outcome = { completed: [], skipped: [], stoppedAt: '', error: '' };
     const context = {}; batch = context; notify();
     try {
-      for (const [index, item] of selected.entries()) {
-        if (options.shouldContinue && !options.shouldContinue()) { outcome.stoppedAt = item.id; outcome.error = 'The page or report changed. Mitigation stopped.'; break; }
-        if (CLOSED.has(results.get(item.id) || item.status)) { outcome.skipped.push(item.id); continue; }
-        let result;
-        try {
-          result = await (options.startIncident || start)(item.id, { batch: context, stopOnError: true,
-            shouldContinue: options.shouldContinue, label: `Mitigate ${index + 1} of ${selected.length} · #${item.id}` });
-        } catch (error) { result = { error: error.message }; }
-        if (!result || result.error || !CLOSED.has(result.status)) {
-          outcome.stoppedAt = item.id;
-          outcome.error = result?.error || (result ? 'ICM has not confirmed mitigation. Check the incident before trying again.' : 'Mitigation stopped.');
-          break;
-        }
-        (result.alreadyDone ? outcome.skipped : outcome.completed).push(item.id);
-        // Persist only confirmed status, and never retry an official submission
-        // when a local metadata save fails.
-        try { await options.onResult?.(item.id, result); }
-        catch (error) { outcome.stoppedAt = item.id; outcome.error = `ICM confirmed ${result.status}, but the local update failed: ${error.message}`; break; }
-      }
-      return outcome;
-    } finally { batch = null; notify(); }
+      if (options.shouldContinue && !options.shouldContinue()) throw new Error('The page or report changed. Mitigation stopped.');
+      const result = await (options.startIncident || start)(item.id, { batch: context, stopOnError: true, waitForReady: true,
+        shouldContinue: options.shouldContinue });
+      if (!result || result.error || !CLOSED.has(result.status)) throw new Error(result?.error || 'ICM has not confirmed mitigation. Check its status in ICM.');
+      (result.alreadyDone ? outcome.skipped : outcome.completed).push(item.id);
+      try { await options.onResult?.(item.id, result); }
+      catch (error) { throw new Error(`ICM confirmed ${result.status}, but the local update failed: ${error.message}`); }
+    } catch (error) { outcome.stoppedAt = item.id; outcome.error = error.message; }
+    finally { batch = null; notify(); }
+    return outcome;
   }
-  globalThis.IcmQuickMitigate = { DEFAULTS, run, start, startBatch, managedFrame, busy: () => !!active || !!batch, subscribe: fn => listeners.add(fn), result: id => results.get(id), clearResult: id => results.delete(id), active: () => active?.id };
+  globalThis.IcmQuickMitigate = { DEFAULTS, run, start, startBatch, managedFrame, nativeTargets: native.ids, busy: () => !!active || !!batch || native.busy(),
+    needsAttention: id => native.needsAttention(id) || active?.id === id && active.panel.dataset.busy === 'false',
+    subscribe: fn => listeners.add(fn), result: id => results.get(id), clearResult: id => results.delete(id), active: () => active?.id };
 })();

@@ -9,7 +9,7 @@
 </head>
 <body class="workspace">
   <header class="workspace-header">
-    <div><p class="eyebrow">MEONCALL / ICM</p><h1>Ignored incidents</h1><p class="subtitle">Hidden across reports until you restore or track them.</p></div>
+    <div><p class="eyebrow">MEONCALL / ICM</p><h1>Ignored incidents</h1><p class="subtitle">Hidden across reports until you restore them or add them to a report.</p></div>
     <button id="dashboard" class="ico-button">MeOncall dashboard</button>
   </header>
   <main>
@@ -20,7 +20,7 @@
       <div class="table-scroll"><table class="incident-table ignored-table"><thead><tr><th>Incident</th><th>Ignored on</th><th>Actions</th></tr></thead><tbody id="incidents"></tbody></table></div>
       <div id="empty" class="empty-state" hidden><h2>No ignored incidents</h2><p>Use Ignore beside an incident in ICM to move it here.</p></div>
     </section>
-    <footer class="workspace-footer"><p><strong>Restore</strong> returns an incident to query lists without adding it to the selected report.<br><strong>Track</strong> restores it and includes it in the selected report. Saved notes are kept.<br>Ignored incidents are excluded from report summaries and exports. No official ICM fields are changed.</p></footer>
+    <footer class="workspace-footer"><p><strong>Restore</strong> returns an incident to query lists without adding it to the selected report.<br><strong>Add to report</strong> opens the notes editor; <strong>Save &amp; add</strong> restores it and includes it in the selected report. Saved notes are kept.<br>Ignored incidents are excluded from report summaries and exports. No official ICM fields are changed.</p></footer>
   </main>
 </body>
 </html>
